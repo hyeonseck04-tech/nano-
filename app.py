@@ -105,7 +105,7 @@ def make_graph_only(
     ax1.grid(True, alpha=0.3)
     ax1.legend(loc="upper left", fontsize=8.5)
 
-    pitch_grid = np.linspace(80.0, 320.0, 40)
+    pitch_grid = np.linspace(80.0, 800.0, 50)
     h_grid = np.linspace(60.0, 400.0, 40)
     P_mesh, H_mesh = np.meshgrid(pitch_grid, h_grid)
     rupture_map = np.zeros_like(P_mesh, dtype=float)
@@ -229,7 +229,6 @@ def _add_plotly_box(fig: go.Figure, x_min, x_max, y_min, y_max, z_bot, z_top, co
     ys = np.array([y_min, y_max])
     zs = np.array([z_bot, z_top])
 
-    # 상단면 / 하단면
     for z_val in zs:
         XX, YY = np.meshgrid(xs, ys)
         fig.add_trace(
@@ -247,7 +246,6 @@ def _add_plotly_box(fig: go.Figure, x_min, x_max, y_min, y_max, z_bot, z_top, co
         )
         showlegend = False
 
-    # 앞/뒤 측면 (y 고정)
     for y_val in ys:
         SX, SZ = np.meshgrid(xs, zs)
         fig.add_trace(
@@ -264,7 +262,6 @@ def _add_plotly_box(fig: go.Figure, x_min, x_max, y_min, y_max, z_bot, z_top, co
             )
         )
 
-    # 좌/우 측면 (x 고정)
     for x_val in xs:
         SY, SZ2 = np.meshgrid(ys, zs)
         fig.add_trace(
@@ -293,13 +290,12 @@ def make_interactive_film_model(
 ):
     """
     [3. 3층 필름 모델 - 마우스 3D 회전 가능]
-    - 돌기(z = 0.0 ~ H) 위치는 그대로 유지
-    - 3층 필름을 아래로 내려 돌기 아랫부분(z = 0.0)이 필름 윗면 위에서 시작하도록 배치
-    - 돌기와 첫 번째 필름 층을 동일 색상(#72efdd)의 반투명 톤으로 통일
+    - 상단 필름(Layer 1) 윗면과 돌기 아랫면을 z = 0.0에서 빈틈없이 접합
+    - 돌기는 z = 0.0 ~ H 영역에만 위치해 필름 내부를 통과하지 않음
     """
     span = pitch * 1.85
     pillar_and_l1_color = "#72efdd"
-    film_top_z = -0.0
+    film_top_z = 0.0
 
     z_l1_top = film_top_z
     z_l1_bot = z_l1_top - t_layer1
@@ -370,7 +366,7 @@ def make_interactive_film_model(
                     colorscale=[[0, pillar_and_l1_color], [1, pillar_and_l1_color]],
                     showscale=False,
                     opacity=0.38,
-                    name="Nanopillars (Same color as Layer 1)",
+                    name="Nanopillars (Attached to Layer 1)",
                     showlegend=first_pillar,
                     hoverinfo="skip",
                 )
@@ -390,13 +386,13 @@ def make_interactive_film_model(
             )
 
     fig.update_layout(
-        title="Interactive 3D View: Lowered 3-Layer Film & Nanopillars (Drag to Rotate)",
+        title="Interactive 3D View: 3-Layer Film & Attached Nanopillars (Drag to Rotate)",
         height=620,
         margin=dict(l=0, r=0, t=45, b=0),
         scene=dict(
             xaxis=dict(title="X (nm)", range=[-span, span]),
             yaxis=dict(title="Y (nm)", range=[-span, span]),
-            zaxis=dict(title="Z (nm)", range=[min(z_l3_bot - 15.0, -135.0), H + 30.0]),
+            zaxis=dict(title="Z (nm)", range=[min(z_l3_bot - 15.0, -120.0), H + 30.0]),
             aspectmode="data",
         ),
         legend=dict(x=0.01, y=0.98),
@@ -523,7 +519,7 @@ with st.sidebar:
     H = st.slider("돌기 높이 H (nm)", min_value=50.0, max_value=450.0, value=200.0, step=5.0)
     d_top = st.slider("상단 직경 D_top (nm)", min_value=10.0, max_value=160.0, value=60.0, step=2.0)
     d_bot = st.slider("하단 직경 D_bot (nm)", min_value=20.0, max_value=220.0, value=100.0, step=2.0)
-    pitch = st.slider("돌기 간격 Pitch (nm)", min_value=80.0, max_value=350.0, value=170.0, step=5.0)
+    pitch = st.slider("돌기 간격 Pitch (nm)", min_value=80.0, max_value=800.0, value=170.0, step=5.0)
 
     st.header("2. 막 물성 및 파열 기준")
     E_2d = st.slider("2D 탄성 계수 E_2D (mN/m)", min_value=50.0, max_value=500.0, value=200.0, step=10.0)
