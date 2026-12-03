@@ -1,458 +1,341 @@
 import numpy as np
-import matplotlib.pyplot as plt
-from mpl_toolkits.mplot3d import Axes3D  # noqa: F401
-from matplotlib.lines import Line2D
+import plotly.graph_objects as go
 import streamlit as st
 
 st.set_page_config(
-    page_title="나노돌기 시뮬레이션 & 3D 모델링",
+    page_title="3층 항균 나노필름 역학·광학 통합 시뮬레이터",
     layout="wide",
 )
 
-plt.rcParams["axes.unicode_minus"] = False
+# ==========================================
+# 0. 물리·광학 계산용 고정 상수 (UI 미노출)
+# ==========================================
+N_AIR = 1.00                    # 공기 굴절률 (-)
+LAMBDA_VIS_NM = 550.0           # 가시광선 기준 파장 (nm)
+R_CELL_NM = 500.0               # 대표 세균 반경 기준값 (nm)
+MIN_GAP_NM = 5.0                # 돌기 간 최소 유효 간격 하한 (nm)
+MIN_TIP_R_NM = 5.0              # 끝단 반경 계산 하한 (nm)
+REF_TIP_R_NM = 30.0             # 곡률 집중 기준 끝단 반경 (nm)
+MAX_FILL_FACTOR = 0.85          # 원뿔대 충전율 물리 상한 (-)
 
+# 역학/광학 모델 보정 상수
+SAG_GEOM_COEFF = 0.35           # 처짐 깊이 기하 계수
+SAG_SCALE_COEFF = 12.0          # 처짐 환산 스케일 계수
+SHARPNESS_EXP = 0.45            # 끝단 곡률 응력 집중 지수
+BENDING_COEFF = 0.004           # 굽힘 강성 저항 계수
+HAZE_SCATTER_COEFF = 18.0       # 산란 헤이즈 비례 상수
+HAZE_H_EXP = 2.2                # 높이 파장비 지수
+HAZE_P_EXP = 1.6                # 피치 파장비 지수
+HAZE_FILL_COEFF = 0.5           # 충전율 산란 보정 계수
 
-def calc_membrane_state(
-    z_norm: np.ndarray,
-    H: float,
-    R_top: float,
-    R_bot: float,
-    pitch: float,
-    E_2d: float,
-    eps_crit: float,
-) -> dict:
-    """무차원 침투 깊이 z_norm (0~1) 배열에 따른 막 변형률과 장력을 계산합니다."""
-    r_cell = pitch / np.sqrt(np.pi)
-    z_abs = z_norm * H
+# 균종별 고정 물성 테이블 (K_A [N/m], eps_crit [-], P_turgor [MPa], W_adh [mJ/m^2], kappa [k_B T])
+BACTERIA_DB = {
+    "그람음성균 (E. coli 모델)": {
+        "K_A": 0.12,
+        "eps_crit": 0.045,
+        "P_turgor": 0.15,
+        "W_adh": 1.8,
+        "kappa": 20.0,
+    },
+    "그람양성균 (S. aureus 모델)": {
+        "K_A": 0.35,
+        "eps_crit": 0.085,
+        "P_turgor": 0.80,
+        "W_adh": 2.2,
+        "kappa": 65.0,
+    },
+}
 
-    r_tip = np.clip(R_top + (R_bot - R_top) * z_norm, 1e-6, None)
-    effective_r = np.minimum(r_cell, r_tip + z_abs * 0.65)
-    slant_length = np.sqrt(z_abs**2 + np.maximum(effective_r - r_tip, 0.0) ** 2)
+# 소재별 고정 굴절률 테이블
+MATERIAL_RI_DB = {
+    "PET (n = 1.57)": 1.57,
+    "PS (n = 1.59)": 1.59,
+    "PMMA (n = 1.49)": 1.49,
+    "PC (n = 1.58)": 1.58,
+}
 
-    area_0 = np.pi * (r_cell**2)
-    area_tip = np.pi * (r_tip**2)
-    area_annulus_def = np.pi * np.maximum(effective_r**2 - r_tip**2, 0.0) + (
-        2.0 * np.pi * ((r_tip + effective_r) * 0.5) * slant_length * 0.35
+st.title("3층(PET-PS-PET) 나노필러 항균 필름: 세균 파열 및 광학 굴절률 시뮬레이터")
+st.caption("물리 상수 및 균종별 기준 물성은 내부에 고정하고, 나노 돌기 치수와 적층 조건만으로 항균 파열과 투명도를 평가합니다.")
+
+# ==========================================
+# 1. 사이드바: 설계 변수만 노출
+# ==========================================
+with st.sidebar:
+    st.header("1. 나노 돌기 기하 구조 (설계 변수)")
+    pillar_h = st.slider("돌기 높이 H (nm)", min_value=50, max_value=600, value=300, step=10)
+    pillar_p = st.slider("돌기 중심 간격 Pitch (nm)", min_value=80, max_value=600, value=220, step=10)
+    pillar_r_tip = st.slider("돌기 상단 반경 R_tip (nm)", min_value=10, max_value=100, value=25, step=5)
+    pillar_r_base = st.slider("돌기 하단 반경 R_base (nm)", min_value=20, max_value=150, value=55, step=5)
+
+    st.divider()
+    st.header("2. 대상 세균 선택")
+    bact_preset = st.selectbox("대상 균종", list(BACTERIA_DB.keys()))
+    bact_props = BACTERIA_DB[bact_preset]
+
+    st.info(
+        f"**적용된 고정 물성 ({bact_preset})**\n"
+        f"- 면 팽창 탄성계수 $K_A$: `{bact_props['K_A']} N/m`\n"
+        f"- 임계 면적 변형률 $\\varepsilon_{{crit}}$: `{bact_props['eps_crit']*100:.1f} %`\n"
+        f"- 팽압 $P_{{turgor}}$: `{bact_props['P_turgor']} MPa`\n"
+        f"- 접착 에너지 $W_{{adh}}$: `{bact_props['W_adh']} mJ/m²`\n"
+        f"- 굽힘 강성 $\\kappa$: `{bact_props['kappa']} k_B T`"
     )
-    area_curr = np.maximum(area_0 - area_tip + area_annulus_def, area_0 * 1e-4)
 
-    area_strain_pct = np.maximum((area_curr - area_0) / area_0 * 100.0, 0.0)
-    tension_mNm = E_2d * (area_strain_pct / 100.0)
+    st.divider()
+    st.header("3. 필름 층 두께 및 소재 굴절률")
+    mat_top = st.selectbox("상단 돌기·기재층 소재", list(MATERIAL_RI_DB.keys()), index=0)
+    mat_mid = st.selectbox("중간 완충·접착층 소재", list(MATERIAL_RI_DB.keys()), index=1)
+    mat_bot = st.selectbox("하단 기재층 소재", list(MATERIAL_RI_DB.keys()), index=0)
 
-    crit_idx = np.where(area_strain_pct >= eps_crit)[0]
-    if len(crit_idx) > 0:
-        idx = int(crit_idx[0])
-        ruptured = True
-        rupture_z_norm = float(z_norm[idx])
-        rupture_z_nm = float(z_abs[idx])
-    else:
-        ruptured = False
-        rupture_z_norm = None
-        rupture_z_nm = None
+    n_pet_top = MATERIAL_RI_DB[mat_top]
+    n_ps_mid = MATERIAL_RI_DB[mat_mid]
+    n_pet_bot = MATERIAL_RI_DB[mat_bot]
+
+    t_pet_top = st.slider("상단층 두께 (nm)", 100, 1000, 300, 50)
+    t_ps_mid = st.slider("중간층 두께 (nm)", 100, 1000, 250, 50)
+    t_pet_bot = st.slider("하단층 두께 (nm)", 100, 1000, 350, 50)
+
+    max_haze_limit = st.slider("허용 최대 광학 헤이즈 상한 (%)", 0.5, 5.0, 2.0, 0.1)
+
+
+# ==========================================
+# 2. 물리·광학 계산 함수 (고정 상수 적용)
+# ==========================================
+def evaluate_film_performance(H, P, R_tip, R_base, props, n1, n2, n3, haze_lim):
+    K_A = props["K_A"]
+    eps_c = props["eps_crit"]
+    P_tur = props["P_turgor"]
+    W_adh = props["W_adh"]
+    kappa = props["kappa"]
+
+    # 1) 역학 파열 계산
+    gap = max(P - 2.0 * R_base, MIN_GAP_NM)
+    t_pre = 0.5 * (P_tur * 1e6) * (R_CELL_NM * 1e-9)
+    eps_pre = t_pre / K_A
+
+    sag_depth = min(H, SAG_GEOM_COEFF * gap * np.sqrt((W_adh * 1e-3) / K_A) * SAG_SCALE_COEFF)
+    sharpness_factor = (REF_TIP_R_NM / max(R_tip, MIN_TIP_R_NM)) ** SHARPNESS_EXP
+    bending_resist = 1.0 + BENDING_COEFF * kappa
+
+    half_gap = 0.5 * gap
+    geom_stretch = (np.sqrt(half_gap ** 2 + sag_depth ** 2) - half_gap) / half_gap
+    eps_max = eps_pre + (geom_stretch * sharpness_factor) / bending_resist
+
+    rupture_ratio = eps_max / eps_c
+    is_ruptured = rupture_ratio >= 1.0
+
+    # 2) 광학 굴절률·투과율·헤이즈 계산
+    r_avg = 0.5 * (R_tip + R_base)
+    fill_factor = min(np.pi * (r_avg ** 2) / (P ** 2), MAX_FILL_FACTOR)
+    n_eff_pillar = np.sqrt(fill_factor * (n1 ** 2) + (1.0 - fill_factor) * (N_AIR ** 2))
+
+    def fresnel_r(na, nb):
+        return ((na - nb) / (na + nb)) ** 2
+
+    r_total = (
+        fresnel_r(N_AIR, n_eff_pillar)
+        + fresnel_r(n_eff_pillar, n1)
+        + fresnel_r(n1, n2)
+        + fresnel_r(n2, n3)
+    )
+    transmittance_pct = (1.0 - r_total) * 100.0
+
+    delta_n2 = (n1 - N_AIR) ** 2
+    size_param = ((H / LAMBDA_VIS_NM) ** HAZE_H_EXP) * ((P / LAMBDA_VIS_NM) ** HAZE_P_EXP)
+    haze_pct = HAZE_SCATTER_COEFF * delta_n2 * size_param * (1.0 + HAZE_FILL_COEFF * fill_factor)
+
+    is_transparent = haze_pct <= haze_lim
 
     return {
-        "r_cell": r_cell,
-        "z_abs": z_abs,
-        "area_strain_pct": area_strain_pct,
-        "tension_mNm": tension_mNm,
-        "max_strain_pct": float(np.max(area_strain_pct)),
-        "max_tension_mNm": float(np.max(tension_mNm)),
-        "ruptured": ruptured,
-        "rupture_z_norm": rupture_z_norm,
-        "rupture_z_nm": rupture_z_nm,
+        "eps_max": eps_max,
+        "rupture_ratio": rupture_ratio,
+        "is_ruptured": is_ruptured,
+        "n_eff_pillar": n_eff_pillar,
+        "transmittance_pct": transmittance_pct,
+        "haze_pct": haze_pct,
+        "is_transparent": is_transparent,
     }
 
 
-def make_graph_only(
-    H: float,
-    R_top: float,
-    R_bot: float,
-    pitch: float,
-    E_2d: float,
-    eps_crit: float,
-    sim: dict,
-):
-    """[1. 시뮬레이션 그래프] 막 장력 곡선 & 피치-높이 파열 상도표만 생성합니다."""
-    tension_crit = E_2d * (eps_crit / 100.0)
-    z_norm = np.linspace(0.0, 1.0, 400)
-
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4.5), dpi=130)
-
-    ax1.plot(z_norm, sim["tension_mNm"], color="#1f77b4", lw=2.2, label="Membrane Tension")
-    ax1.axhline(
-        tension_crit,
-        color="#d62728",
-        ls="--",
-        lw=1.5,
-        label=f"Critical Tension ({tension_crit:.1f} mN/m)",
-    )
-    if sim["ruptured"]:
-        ax1.axvline(
-            sim["rupture_z_norm"],
-            color="#ff7f0e",
-            ls=":",
-            lw=1.8,
-            label=f"Rupture z/H = {sim['rupture_z_norm']:.2f} ({sim['rupture_z_nm']:.1f} nm)",
-        )
-        ax1.scatter([sim["rupture_z_norm"]], [tension_crit], color="#d62728", zorder=5, s=45)
-
-    ax1.set_title("Membrane Tension vs. Penetration (z/H)")
-    ax1.set_xlabel("Normalized Penetration Depth (z / H)")
-    ax1.set_ylabel("Membrane Tension (mN/m)")
-    ax1.set_xlim(0.0, 1.0)
-    ax1.set_ylim(0.0, max(float(np.max(sim["tension_mNm"])) * 1.15, tension_crit * 1.3, 10.0))
-    ax1.grid(True, alpha=0.3)
-    ax1.legend(loc="upper left", fontsize=8.5)
-
-    pitch_grid = np.linspace(80.0, 320.0, 40)
-    h_grid = np.linspace(60.0, 400.0, 40)
-    P_mesh, H_mesh = np.meshgrid(pitch_grid, h_grid)
-    rupture_map = np.zeros_like(P_mesh, dtype=float)
-
-    for i in range(H_mesh.shape[0]):
-        for j in range(P_mesh.shape[1]):
-            res_ij = calc_membrane_state(
-                z_norm=z_norm,
-                H=float(H_mesh[i, j]),
-                R_top=R_top,
-                R_bot=R_bot,
-                pitch=float(P_mesh[i, j]),
-                E_2d=E_2d,
-                eps_crit=eps_crit,
-            )
-            rupture_map[i, j] = (1.0 - res_ij["rupture_z_norm"]) if res_ij["ruptured"] else 0.0
-
-    im = ax2.pcolormesh(
-        pitch_grid,
-        h_grid,
-        rupture_map,
-        shading="auto",
-        cmap="YlOrRd",
-        vmin=0.0,
-        vmax=1.0,
-    )
-    ax2.scatter(
-        [pitch],
-        [H],
-        color="#00b4d8",
-        edgecolor="black",
-        s=90,
-        zorder=6,
-        label="Current (Pitch, H)",
-    )
-    ax2.set_title("Rupture Map: Pitch vs. Pillar Height")
-    ax2.set_xlabel("Center-to-Center Pitch (nm)")
-    ax2.set_ylabel("Pillar Height H (nm)")
-    ax2.legend(loc="lower right", fontsize=8.5)
-    cbar = fig.colorbar(im, ax=ax2)
-    cbar.set_label("Rupture Severity (0 = Intact, 1 = Early Rupture)")
-
-    fig.tight_layout()
-    return fig
-
-
-def make_3d_nanostructure(
-    H: float,
-    R_top: float,
-    R_bot: float,
-    pitch: float,
-    sim: dict,
-    elev: float = 24.0,
-    azim: float = -55.0,
-):
-    """[2. 나노 구조 3D 모델링] 원뿔대 나노돌기 어레이와 변형 막/파열 지점을 렌더링합니다."""
-    fig = plt.figure(figsize=(10.5, 6.4), dpi=130)
-    ax_3d = fig.add_subplot(111, projection="3d")
-
-    span = pitch * 1.85
-
-    gx = np.linspace(-span, span, 2)
-    gy = np.linspace(-span, span, 2)
-    Gx, Gy = np.meshgrid(gx, gy)
-    ax_3d.plot_surface(Gx, Gy, np.zeros_like(Gx), color="#8d99ae", alpha=0.35, edgecolor="none")
-
-    offsets = [-pitch, 0.0, pitch]
-    theta = np.linspace(0.0, 2.0 * np.pi, 32)
-    z_vals = np.linspace(0.0, H, 16)
-    Theta_p, Z_p = np.meshgrid(theta, z_vals)
-    R_p = R_bot + (R_top - R_bot) * (Z_p / H)
-
-    for ox in offsets:
-        for oy in offsets:
-            Xp = ox + R_p * np.cos(Theta_p)
-            Yp = oy + R_p * np.sin(Theta_p)
-            ax_3d.plot_surface(Xp, Yp, Z_p, color="#4ea8de", alpha=0.78, edgecolor="none")
-
-    r_grid = np.linspace(0.0, pitch * 0.9, 36)
-    ang_grid = np.linspace(0.0, 2.0 * np.pi, 48)
-    Rg, Ag = np.meshgrid(r_grid, ang_grid)
-    Xm = Rg * np.cos(Ag)
-    Ym = Rg * np.sin(Ag)
-
-    active_z = sim["rupture_z_nm"] if sim["ruptured"] else H * 0.45
-    Zm = active_z * np.exp(-((Rg / max(R_bot * 1.4, 1.0)) ** 2))
-    ax_3d.plot_surface(Xm, Ym, Zm, color="#ffd166", alpha=0.58, edgecolor="none")
-
-    if sim["ruptured"]:
-        r_rup = R_top + (R_bot - R_top) * sim["rupture_z_norm"]
-        ax_3d.scatter(
-            [r_rup],
-            [0.0],
-            [sim["rupture_z_nm"]],
-            color="#ef233c",
-            s=70,
-            depthshade=False,
-        )
-
-    legend_items = [
-        Line2D([0], [0], marker="s", color="w", label="Nanopillar Array", markerfacecolor="#4ea8de", markersize=8),
-        Line2D([0], [0], marker="s", color="w", label="Deformed Membrane", markerfacecolor="#ffd166", markersize=8),
-        Line2D([0], [0], marker="o", color="w", label="Rupture Site", markerfacecolor="#ef233c", markersize=8),
-    ]
-    ax_3d.legend(handles=legend_items, loc="upper left", fontsize=8.5)
-    ax_3d.set_title("3D Nanostructure Array & Deformed Membrane")
-    ax_3d.set_xlabel("X (nm)")
-    ax_3d.set_ylabel("Y (nm)")
-    ax_3d.set_zlabel("Z (nm)")
-    ax_3d.set_xlim(-span, span)
-    ax_3d.set_ylim(-span, span)
-    ax_3d.set_zlim(0.0, H + 35.0)
-    ax_3d.view_init(elev=elev, azim=azim)
-    fig.tight_layout()
-    return fig
-
-
-def _draw_film_layer(ax, x_min, x_max, y_min, y_max, z_bot, z_top, color, edge_color="#2b2d42", alpha=0.3):
-    """필름 한 개 층의 상·하·측면과 경계선을 반투명 3D 블록으로 그립니다."""
-    xs = np.linspace(x_min, x_max, 2)
-    ys = np.linspace(y_min, y_max, 2)
-    zs = np.linspace(z_bot, z_top, 2)
-
-    XX, YY = np.meshgrid(xs, ys)
-    ax.plot_surface(
-        XX,
-        YY,
-        np.full_like(XX, z_top),
-        color=color,
-        alpha=alpha,
-        edgecolor=edge_color,
-        linewidth=0.5,
-    )
-    ax.plot_surface(
-        XX,
-        YY,
-        np.full_like(XX, z_bot),
-        color=color,
-        alpha=min(alpha + 0.05, 0.65),
-        edgecolor=edge_color,
-        linewidth=0.5,
-    )
-
-    SX, SZ = np.meshgrid(xs, zs)
-    ax.plot_surface(SX, np.full_like(SX, y_min), SZ, color=color, alpha=alpha, edgecolor=edge_color, linewidth=0.35)
-    ax.plot_surface(SX, np.full_like(SX, y_max), SZ, color=color, alpha=alpha, edgecolor=edge_color, linewidth=0.35)
-
-    SY, SZ2 = np.meshgrid(ys, zs)
-    ax.plot_surface(np.full_like(SY, x_min), SY, SZ2, color=color, alpha=alpha, edgecolor=edge_color, linewidth=0.35)
-    ax.plot_surface(np.full_like(SY, x_max), SY, SZ2, color=color, alpha=alpha, edgecolor=edge_color, linewidth=0.35)
-
-
-def make_film_model(
-    H: float,
-    R_top: float,
-    R_bot: float,
-    pitch: float,
-    t_layer1: float,
-    t_layer2: float,
-    t_layer3: float,
-    elev: float = 24.0,
-    azim: float = -55.0,
-):
-    """
-    [3. 3층 필름 모델]
-    - 1층·2층·3층 필름 층을 빈틈없이 맞닿게 적층하고 반투명하게 표현
-    - 돌기 아랫면(z = 0.0)을 첫 번째(상단) 필름 윗면(z = 0.0)에 연결
-    - 돌기와 첫 번째 필름 층을 동일 색상(#72efdd)의 반투명 톤으로 통일
-    """
-    fig = plt.figure(figsize=(10.5, 6.4), dpi=130)
-    ax_3d = fig.add_subplot(111, projection="3d")
-
-    span = pitch * 1.85
-    pillar_and_l1_color = "#72efdd"
-
-    z_l1_top = 0.0
-    z_l1_bot = -t_layer1
-    z_l2_top = z_l1_bot
-    z_l2_bot = z_l2_top - t_layer2
-    z_l3_top = z_l2_bot
-    z_l3_bot = z_l3_top - t_layer3
-
-    _draw_film_layer(
-        ax_3d,
-        -span,
-        span,
-        -span,
-        span,
-        z_l1_bot,
-        z_l1_top,
-        color=pillar_and_l1_color,
-        edge_color="#0f766e",
-        alpha=0.24,
-    )
-    _draw_film_layer(
-        ax_3d,
-        -span,
-        span,
-        -span,
-        span,
-        z_l2_bot,
-        z_l2_top,
-        color="#90e0ef",
-        edge_color="#1d3557",
-        alpha=0.26,
-    )
-    _draw_film_layer(
-        ax_3d,
-        -span,
-        span,
-        -span,
-        span,
-        z_l3_bot,
-        z_l3_top,
-        color="#adb5bd",
-        edge_color="#343a40",
-        alpha=0.32,
-    )
-
-    z_vals = np.linspace(0.0, H, 24)
-    R_p = R_bot + (R_top - R_bot) * (z_vals / H)
-
-    offsets = [-pitch, 0.0, pitch]
-    theta = np.linspace(0.0, 2.0 * np.pi, 36)
-    Theta_p, Z_p = np.meshgrid(theta, z_vals)
-    _, R_mesh = np.meshgrid(theta, R_p)
-
-    for ox in offsets:
-        for oy in offsets:
-            Xp = ox + R_mesh * np.cos(Theta_p)
-            Yp = oy + R_mesh * np.sin(Theta_p)
-            ax_3d.plot_surface(
-                Xp,
-                Yp,
-                Z_p,
-                color=pillar_and_l1_color,
-                alpha=0.38,
-                edgecolor="#0f766e",
-                linewidth=0.35,
-            )
-            ax_3d.plot(
-                ox + R_bot * np.cos(theta),
-                oy + R_bot * np.sin(theta),
-                np.zeros_like(theta),
-                color="#0f766e",
-                linewidth=1.1,
-                alpha=0.75,
-            )
-
-    legend_items = [
-        Line2D(
-            [0],
-            [0],
-            marker="s",
-            color="w",
-            label="Layer 1 & Pillars (Connected at z=0, Semi-transparent)",
-            markerfacecolor=pillar_and_l1_color,
-            markersize=8,
-        ),
-        Line2D(
-            [0],
-            [0],
-            marker="s",
-            color="w",
-            label="Layer 2 (Middle Film)",
-            markerfacecolor="#90e0ef",
-            markersize=8,
-        ),
-        Line2D(
-            [0],
-            [0],
-            marker="s",
-            color="w",
-            label="Layer 3 (Bottom Film)",
-            markerfacecolor="#adb5bd",
-            markersize=8,
-        ),
-    ]
-    ax_3d.legend(handles=legend_items, loc="upper left", fontsize=8.0)
-    ax_3d.set_title("Translucent 3-Layer Film with Pillars Attached to Layer 1")
-    ax_3d.set_xlabel("X (nm)")
-    ax_3d.set_ylabel("Y (nm)")
-    ax_3d.set_zlabel("Z (nm)")
-    ax_3d.set_xlim(-span, span)
-    ax_3d.set_ylim(-span, span)
-    ax_3d.set_zlim(min(z_l3_bot - 15.0, -120.0), H + 30.0)
-    ax_3d.view_init(elev=elev, azim=azim)
-    fig.tight_layout()
-    return fig
-
-
-st.title("나노돌기 막 변형·파열 시뮬레이터 & 3D 모델링")
-st.caption("시뮬레이션 그래프, 나노 구조 3D 모델링, 그리고 반투명 3층 필름과 돌기 모델을 표시합니다.")
-
-with st.sidebar:
-    st.header("1. 나노돌기 기하 치수")
-    H = st.slider("돌기 높이 H (nm)", min_value=50.0, max_value=450.0, value=200.0, step=5.0)
-    d_top = st.slider("상단 직경 D_top (nm)", min_value=10.0, max_value=160.0, value=60.0, step=2.0)
-    d_bot = st.slider("하단 직경 D_bot (nm)", min_value=20.0, max_value=220.0, value=100.0, step=2.0)
-    pitch = st.slider("돌기 간격 Pitch (nm)", min_value=80.0, max_value=350.0, value=170.0, step=5.0)
-
-    st.header("2. 막 물성 및 파열 기준")
-    E_2d = st.slider("2D 탄성 계수 E_2D (mN/m)", min_value=50.0, max_value=500.0, value=200.0, step=10.0)
-    eps_crit = st.slider("임계 면적 변형률 ε_crit (%)", min_value=0.5, max_value=20.0, value=4.0, step=0.5)
-
-    st.header("3. 3층 필름 두께 및 3D 시점")
-    t_layer1 = st.slider("1층(상단) 두께 t_layer1 (nm)", min_value=5.0, max_value=120.0, value=30.0, step=5.0)
-    t_layer2 = st.slider("2층(중간) 두께 t_layer2 (nm)", min_value=5.0, max_value=120.0, value=30.0, step=5.0)
-    t_layer3 = st.slider("3층(하단) 두께 t_layer3 (nm)", min_value=5.0, max_value=120.0, value=30.0, step=5.0)
-    elev = st.slider("앙각 elev (deg)", min_value=5.0, max_value=75.0, value=24.0, step=1.0)
-    azim = st.slider("방위각 azim (deg)", min_value=-180.0, max_value=180.0, value=-55.0, step=5.0)
-
-R_top = d_top / 2.0
-R_bot = d_bot / 2.0
-z_norm = np.linspace(0.0, 1.0, 400)
-sim = calc_membrane_state(z_norm, H, R_top, R_bot, pitch, E_2d, eps_crit)
-tension_crit = E_2d * (eps_crit / 100.0)
-
-col1, col2, col3, col4 = st.columns(4)
-col1.metric("단위 셀 등가 반경", f"{sim['r_cell']:.2f} nm")
-col2.metric("최대 면적 변형률", f"{sim['max_strain_pct']:.2f} %", delta=f"임계 {eps_crit:.1f}%")
-col3.metric(
-    "최대 막 장력",
-    f"{sim['max_tension_mNm']:.2f} mN/m",
-    delta=f"임계 {tension_crit:.1f} mN/m",
+res = evaluate_film_performance(
+    pillar_h, pillar_p, pillar_r_tip, pillar_r_base,
+    bact_props, n_pet_top, n_ps_mid, n_pet_bot, max_haze_limit,
 )
-if sim["ruptured"]:
-    pct_of_h = (sim["rupture_z_nm"] / H) * 100.0
-    col4.metric(
-        "파열 판정",
-        "RUPTURE (파열)",
-        delta=f"{sim['rupture_z_nm']:.1f} nm ({pct_of_h:.1f}%)",
-        delta_color="inverse",
+
+# ==========================================
+# 3. 상단 핵심 요약 KPI 표시
+# ==========================================
+col1, col2, col3, col4 = st.columns(4)
+
+with col1:
+    status_bact = "파열 달성 (항균 OK)" if res["is_ruptured"] else "미파열 (치수 보완 필요)"
+    st.metric(
+        label="최대 국소 변형률 ε_max",
+        value=f"{res['eps_max']*100:.2f} %",
+        delta=f"임계비 {res['rupture_ratio']:.2f}x ({status_bact})",
+        delta_color="normal" if res["is_ruptured"] else "inverse",
     )
-else:
-    col4.metric("파열 판정", "INTACT (미파열)", delta="임계 미도달", delta_color="normal")
+
+with col2:
+    status_opt = "투명도 OK" if res["is_transparent"] else "헤이즈 초과 (NG)"
+    st.metric(
+        label="예측 광학 헤이즈 (Haze)",
+        value=f"{res['haze_pct']:.2f} %",
+        delta=f"상한 {max_haze_limit:.1f}% ({status_opt})",
+        delta_color="normal" if res["is_transparent"] else "inverse",
+    )
+
+with col3:
+    st.metric(
+        label="유효 돌기층 굴절률 (n_eff)",
+        value=f"{res['n_eff_pillar']:.3f}",
+        delta=f"상단 {n_pet_top:.2f} → 공기 {N_AIR:.2f} 완충",
+    )
+
+with col4:
+    st.metric(
+        label="계면 투과율 (반사 손실 반영)",
+        value=f"{res['transmittance_pct']:.2f} %",
+        delta=f"층간 Δn = {abs(n_pet_top - n_ps_mid):.2f}",
+    )
 
 st.divider()
-st.subheader("1. 시뮬레이션 그래프")
-fig_graph = make_graph_only(H, R_top, R_bot, pitch, E_2d, eps_crit, sim)
-st.pyplot(fig_graph, use_container_width=True)
 
-st.divider()
-st.subheader("2. 나노 구조 3D 모델링")
-fig_3d = make_3d_nanostructure(H, R_top, R_bot, pitch, sim, elev=elev, azim=azim)
-st.pyplot(fig_3d, use_container_width=True)
+# ==========================================
+# 4. 탭 구성: 3D 필름 구조 뷰 & 통합 디자인 맵
+# ==========================================
+tab_3d, tab_map = st.tabs(["3층 필름 + 나노 돌기 3D 구조", "항균 파열 × 투명도 동시 만족 디자인 맵"])
 
-st.divider()
-st.subheader("3. 3층 필름 모델 (최상단 돌기 적용)")
-fig_film = make_film_model(H, R_top, R_bot, pitch, t_layer1, t_layer2, t_layer3, elev=elev, azim=azim)
-st.pyplot(fig_film, use_container_width=True)
+with tab_3d:
+    st.subheader("3층 적층(PET - PS - PET) 및 상단 나노 돌기 3D 시각화")
+    fig_3d = go.Figure()
+
+    n_grid = 3
+    span = pillar_p * n_grid
+    half = span / 2.0
+
+    z_top_surface = 0.0
+    z_pet1_bot = -t_pet_top
+    z_ps_bot = z_pet1_bot - t_ps_mid
+    z_pet2_bot = z_ps_bot - t_pet_bot
+
+    def add_box_layer(fig, x_range, y_range, z0, z1, color, opacity, name):
+        x0, x1 = x_range
+        y0, y1 = y_range
+        vx = [x0, x1, x1, x0, x0, x1, x1, x0]
+        vy = [y0, y0, y1, y1, y0, y0, y1, y1]
+        vz = [z0, z0, z0, z0, z1, z1, z1, z1]
+        i = [7, 0, 0, 0, 4, 4, 6, 6, 4, 0, 3, 2]
+        j = [3, 4, 1, 2, 5, 6, 5, 2, 0, 1, 6, 3]
+        k = [0, 7, 2, 3, 6, 7, 1, 1, 5, 5, 7, 6]
+        fig.add_trace(
+            go.Mesh3d(
+                x=vx, y=vy, z=vz, i=i, j=j, k=k,
+                color=color, opacity=opacity, name=name, showlegend=True,
+            )
+        )
+
+    add_box_layer(fig_3d, (-half, half), (-half, half), z_pet2_bot, z_ps_bot, "#4A777A", 0.85, f"하단층 ({mat_bot})")
+    add_box_layer(fig_3d, (-half, half), (-half, half), z_ps_bot, z_pet1_bot, "#E6A15C", 0.80, f"중간층 ({mat_mid})")
+    add_box_layer(fig_3d, (-half, half), (-half, half), z_pet1_bot, z_top_surface, "#3B82F6", 0.35, f"상단층 ({mat_top})")
+
+    theta = np.linspace(0, 2 * np.pi, 24)
+    z_levels = np.linspace(0.0, pillar_h, 12)
+    Theta, Z_grid = np.meshgrid(theta, z_levels)
+    R_grid = pillar_r_base + (pillar_r_tip - pillar_r_base) * (Z_grid / pillar_h)
+
+    offsets = [(ix - (n_grid - 1) / 2.0) * pillar_p for ix in range(n_grid)]
+    first_pillar = True
+    for ox in offsets:
+        for oy in offsets:
+            X_p = ox + R_grid * np.cos(Theta)
+            Y_p = oy + R_grid * np.sin(Theta)
+            fig_3d.add_trace(
+                go.Surface(
+                    x=X_p, y=Y_p, z=Z_grid,
+                    colorscale=[[0, "#2563EB"], [1, "#60A5FA"]],
+                    showscale=False,
+                    opacity=0.92,
+                    name=f"나노 돌기 ({mat_top})",
+                    showlegend=first_pillar,
+                )
+            )
+            first_pillar = False
+
+    fig_3d.update_layout(
+        scene=dict(
+            xaxis_title="X (nm)",
+            yaxis_title="Y (nm)",
+            zaxis_title="Z (nm)",
+            aspectmode="data",
+        ),
+        height=600,
+        margin=dict(l=0, r=0, t=20, b=0),
+    )
+    st.plotly_chart(fig_3d, use_container_width=True)
+
+with tab_map:
+    st.subheader("돌기 높이(H) × 간격(Pitch) 조합별 유효 설계 영역 탐색")
+    st.write("선택한 균종과 필름 소재 조건에서 **세균 파열(ε_max ≥ ε_crit)**과 **광학 투명도(Haze ≤ 상한)**를 동시에 만족하는 구간을 표시합니다.")
+
+    h_arr = np.linspace(50, 600, 55)
+    p_arr = np.linspace(80, 600, 55)
+    P_mesh, H_mesh = np.meshgrid(p_arr, h_arr)
+
+    Zone_grid = np.zeros_like(H_mesh)
+    for i in range(H_mesh.shape[0]):
+        for j in range(H_mesh.shape[1]):
+            out = evaluate_film_performance(
+                H_mesh[i, j], P_mesh[i, j], pillar_r_tip, pillar_r_base,
+                bact_props, n_pet_top, n_ps_mid, n_pet_bot, max_haze_limit,
+            )
+            if out["is_ruptured"] and out["is_transparent"]:
+                Zone_grid[i, j] = 3
+            elif out["is_ruptured"] and not out["is_transparent"]:
+                Zone_grid[i, j] = 2
+            elif not out["is_ruptured"] and out["is_transparent"]:
+                Zone_grid[i, j] = 1
+            else:
+                Zone_grid[i, j] = 0
+
+    fig_map = go.Figure()
+    fig_map.add_trace(
+        go.Heatmap(
+            x=p_arr,
+            y=h_arr,
+            z=Zone_grid,
+            colorscale=[
+                [0.00, "#E5E7EB"],
+                [0.33, "#93C5FD"],
+                [0.66, "#FCA5A5"],
+                [1.00, "#10B981"],
+            ],
+            zmin=0,
+            zmax=3,
+            colorbar=dict(
+                title="설계 판정",
+                tickvals=[0, 1, 2, 3],
+                ticktext=["미달", "투명만 OK", "파열만 OK", "최적 영역(둘 다 OK)"],
+            ),
+            hovertemplate="간격 P: %{x:.0f} nm<br>높이 H: %{y:.0f} nm<br>판정 코드: %{z}<extra></extra>",
+        )
+    )
+
+    fig_map.add_trace(
+        go.Scatter(
+            x=[pillar_p],
+            y=[pillar_h],
+            mode="markers+text",
+            text=["현재 설계점"],
+            textposition="top center",
+            marker=dict(size=14, color="#111827", symbol="star"),
+            name="현재 설계점",
+        )
+    )
+
+    fig_map.update_layout(
+        xaxis_title="돌기 중심 간격 Pitch (nm)",
+        yaxis_title="돌기 높이 H (nm)",
+        height=550,
+    )
+    st.plotly_chart(fig_map, use_container_width=True)
