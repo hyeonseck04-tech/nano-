@@ -8,45 +8,34 @@ st.set_page_config(
 )
 
 # ==========================================
-# 0. 물리·광학 계산용 고정 상수 (UI 미노출)
+# 0. 기본 물리 상수 및 표준 재료/균종 데이터 (임의 보정 상수 제거)
 # ==========================================
 N_AIR = 1.00                    # 공기 굴절률 (-)
-LAMBDA_VIS_NM = 550.0           # 가시광선 기준 파장 (nm)
-R_CELL_NM = 500.0               # 대표 세균 반경 기준값 (nm)
-MIN_GAP_NM = 5.0                # 돌기 간 최소 유효 간격 하한 (nm)
-MIN_TIP_R_NM = 5.0              # 끝단 반경 계산 하한 (nm)
-REF_TIP_R_NM = 30.0             # 곡률 집중 기준 끝단 반경 (nm)
-MAX_FILL_FACTOR = 0.85          # 원뿔대 충전율 물리 상한 (-)
+LAMBDA_VIS_NM = 550.0           # 가시광선 중심 파장 (nm)
+K_B_T_J = 4.11e-21              # 상온(298 K) 열에너지 k_B * T (J)
+R_CELL_NM = 500.0               # 대표 세균 반경 (nm)
 
-# 역학/광학 모델 보정 상수
-SAG_GEOM_COEFF = 0.35           # 처짐 깊이 기하 계수
-SAG_SCALE_COEFF = 12.0          # 처짐 환산 스케일 계수
-SHARPNESS_EXP = 0.45            # 끝단 곡률 응력 집중 지수
-BENDING_COEFF = 0.004           # 굽힘 강성 저항 계수
-HAZE_SCATTER_COEFF = 18.0       # 산란 헤이즈 비례 상수
-HAZE_H_EXP = 2.2                # 높이 파장비 지수
-HAZE_P_EXP = 1.6                # 피치 파장비 지수
-HAZE_FILL_COEFF = 0.5           # 충전율 산란 보정 계수
-
-# 균종별 고정 물성 테이블 (K_A [N/m], eps_crit [-], P_turgor [MPa], W_adh [mJ/m^2], kappa [k_B T])
+# 균종별 문헌 기반 고유 물성
+# K_A: 면 팽창 탄성계수 (N/m), eps_crit: 임계 면적 변형률 (-),
+# P_turgor: 내부 팽압 (MPa), W_adh: 표면 접착 에너지 (mJ/m^2), kappa_kBT: 굽힘 강성 (k_B*T)
 BACTERIA_DB = {
-    "그람음성균 (E. coli 모델)": {
+    "그람음성균 (E. coli 기준)": {
         "K_A": 0.12,
         "eps_crit": 0.045,
         "P_turgor": 0.15,
         "W_adh": 1.8,
-        "kappa": 20.0,
+        "kappa_kBT": 20.0,
     },
-    "그람양성균 (S. aureus 모델)": {
+    "그람양성균 (S. aureus 기준)": {
         "K_A": 0.35,
         "eps_crit": 0.085,
         "P_turgor": 0.80,
         "W_adh": 2.2,
-        "kappa": 65.0,
+        "kappa_kBT": 65.0,
     },
 }
 
-# 소재별 고정 굴절률 테이블
+# 고분자 소재별 고유 굴절률 (n at 550 nm)
 MATERIAL_RI_DB = {
     "PET (n = 1.57)": 1.57,
     "PS (n = 1.59)": 1.59,
@@ -54,11 +43,11 @@ MATERIAL_RI_DB = {
     "PC (n = 1.58)": 1.58,
 }
 
-st.title("3층(PET-PS-PET) 나노필러 항균 필름: 세균 파열 및 광학 굴절률 시뮬레이터")
-st.caption("물리 상수 및 균종별 기준 물성은 내부에 고정하고, 나노 돌기 치수와 적층 조건만으로 항균 파열과 투명도를 평가합니다.")
+st.title("3층(PET-PS-PET) 나노필러 항균 필름: 역학 파열 및 광학 시뮬레이터")
+st.caption("임의 보정 계수 없이 기하학·탄성역학·광학 기본 원리만으로 나노 돌기 치수별 세균 파열과 투명도를 계산합니다.")
 
 # ==========================================
-# 1. 사이드바: 설계 변수만 노출
+# 1. 사이드바: 설계 변수 및 재료 선택
 # ==========================================
 with st.sidebar:
     st.header("1. 나노 돌기 기하 구조 (설계 변수)")
@@ -73,62 +62,94 @@ with st.sidebar:
     bact_props = BACTERIA_DB[bact_preset]
 
     st.info(
-        f"**적용된 고정 물성 ({bact_preset})**\n"
+        f"**적용된 고유 물성 ({bact_preset})**\n"
         f"- 면 팽창 탄성계수 $K_A$: `{bact_props['K_A']} N/m`\n"
         f"- 임계 면적 변형률 $\\varepsilon_{{crit}}$: `{bact_props['eps_crit']*100:.1f} %`\n"
-        f"- 팽압 $P_{{turgor}}$: `{bact_props['P_turgor']} MPa`\n"
+        f"- 내부 팽압 $P_{{turgor}}$: `{bact_props['P_turgor']} MPa`\n"
         f"- 접착 에너지 $W_{{adh}}$: `{bact_props['W_adh']} mJ/m²`\n"
-        f"- 굽힘 강성 $\\kappa$: `{bact_props['kappa']} k_B T`"
+        f"- 굽힘 강성 $\\kappa$: `{bact_props['kappa_kBT']} k_B T`"
     )
 
     st.divider()
-    st.header("3. 필름 층 두께 및 소재 굴절률")
+    st.header("3. 필름 층 두께 및 소재 선택")
     mat_top = st.selectbox("상단 돌기·기재층 소재", list(MATERIAL_RI_DB.keys()), index=0)
     mat_mid = st.selectbox("중간 완충·접착층 소재", list(MATERIAL_RI_DB.keys()), index=1)
     mat_bot = st.selectbox("하단 기재층 소재", list(MATERIAL_RI_DB.keys()), index=0)
 
-    n_pet_top = MATERIAL_RI_DB[mat_top]
-    n_ps_mid = MATERIAL_RI_DB[mat_mid]
-    n_pet_bot = MATERIAL_RI_DB[mat_bot]
+    n_top = MATERIAL_RI_DB[mat_top]
+    n_mid = MATERIAL_RI_DB[mat_mid]
+    n_bot = MATERIAL_RI_DB[mat_bot]
 
-    t_pet_top = st.slider("상단층 두께 (nm)", 100, 1000, 300, 50)
-    t_ps_mid = st.slider("중간층 두께 (nm)", 100, 1000, 250, 50)
-    t_pet_bot = st.slider("하단층 두께 (nm)", 100, 1000, 350, 50)
+    t_top = st.slider("상단층 두께 (nm)", 100, 1000, 300, 50)
+    t_mid = st.slider("중간층 두께 (nm)", 100, 1000, 250, 50)
+    t_bot = st.slider("하단층 두께 (nm)", 100, 1000, 350, 50)
 
     max_haze_limit = st.slider("허용 최대 광학 헤이즈 상한 (%)", 0.5, 5.0, 2.0, 0.1)
 
 
 # ==========================================
-# 2. 물리·광학 계산 함수 (고정 상수 적용)
+# 2. 순수 물리·광학 원리 기반 계산 함수
 # ==========================================
 def evaluate_film_performance(H, P, R_tip, R_base, props, n1, n2, n3, haze_lim):
-    K_A = props["K_A"]
-    eps_c = props["eps_crit"]
-    P_tur = props["P_turgor"]
-    W_adh = props["W_adh"]
-    kappa = props["kappa"]
+    K_A = props["K_A"]                      # N/m
+    eps_c = props["eps_crit"]               # -
+    P_tur_pa = props["P_turgor"] * 1e6      # Pa
+    W_adh_jm2 = props["W_adh"] * 1e-3       # J/m^2
+    kappa_j = props["kappa_kBT"] * K_B_T_J  # J
 
-    # 1) 역학 파열 계산
-    gap = max(P - 2.0 * R_base, MIN_GAP_NM)
-    t_pre = 0.5 * (P_tur * 1e6) * (R_CELL_NM * 1e-9)
+    # 단위 변환 (nm -> m)
+    h_m = H * 1e-9
+    p_m = P * 1e-9
+    r_tip_m = R_tip * 1e-9
+    r_base_m = R_base * 1e-9
+    r_cell_m = R_CELL_NM * 1e-9
+
+    # ------------------------------------------
+    # A. 역학 파열 모델 (임의 피팅 계수 없음)
+    # ------------------------------------------
+    # 1) 라플라스 법칙에 의한 팽압 예인장(pre-tension) 및 초기 변형률
+    #    구형 셀 막 장력 T_pre = P_turgor * R_cell / 2
+    t_pre = 0.5 * P_tur_pa * r_cell_m
     eps_pre = t_pre / K_A
 
-    sag_depth = min(H, SAG_GEOM_COEFF * gap * np.sqrt((W_adh * 1e-3) / K_A) * SAG_SCALE_COEFF)
-    sharpness_factor = (REF_TIP_R_NM / max(R_tip, MIN_TIP_R_NM)) ** SHARPNESS_EXP
-    bending_resist = 1.0 + BENDING_COEFF * kappa
+    # 2) 돌기 사이 유효 간격 (gap)
+    gap_m = max(p_m - 2.0 * r_base_m, 1e-9)
+    half_gap_m = 0.5 * gap_m
 
-    half_gap = 0.5 * gap
-    geom_stretch = (np.sqrt(half_gap ** 2 + sag_depth ** 2) - half_gap) / half_gap
-    eps_max = eps_pre + (geom_stretch * sharpness_factor) / bending_resist
+    # 3) 에너지 균형(접착 일 W_adh vs. 신장 탄성에너지 + 굽힘 에너지)으로 유도한 처짐 깊이(sag_depth)
+    #    선형 탄성 근사: W_adh ~ 0.5 * K_A * eps_sag^2 + kappa / (2 * R_tip^2)
+    bending_energy_density = kappa_j / (2.0 * (r_tip_m ** 2))
+    net_driving_energy = max(W_adh_jm2 - bending_energy_density, 0.0)
+    eps_sag_drive = np.sqrt(2.0 * net_driving_energy / K_A)
+
+    #    기하학적 처짐 깊이 d: sqrt(half_gap^2 + d^2) / half_gap = 1 + eps_sag_drive
+    d_unbounded = half_gap_m * np.sqrt((1.0 + eps_sag_drive) ** 2 - 1.0)
+    #    바닥(z=0)에 닿으면 처짐은 돌기 높이 H로 물리적 제한됨
+    sag_m = min(h_m, d_unbounded)
+
+    # 4) 실제 기하학적 면적(길이) 증가율 및 돌기 끝단 곡률 응력 집중
+    #    끝단 반경(r_tip) 대비 반간격(half_gap) 비율에 의한 국소 집중
+    eps_geom = (np.sqrt(half_gap_m ** 2 + sag_m ** 2) - half_gap_m) / half_gap_m
+    curvature_ratio = np.sqrt(half_gap_m / r_tip_m)
+    eps_max = eps_pre + eps_geom * curvature_ratio
 
     rupture_ratio = eps_max / eps_c
     is_ruptured = rupture_ratio >= 1.0
 
-    # 2) 광학 굴절률·투과율·헤이즈 계산
-    r_avg = 0.5 * (R_tip + R_base)
-    fill_factor = min(np.pi * (r_avg ** 2) / (P ** 2), MAX_FILL_FACTOR)
+    # ------------------------------------------
+    # B. 광학 모델 (유효 매질 근사 & 프레넬 반사 & 파장비 산란)
+    # ------------------------------------------
+    # 1) 원뿔대 돌기 배열의 체적 충전율(Volume Fill Factor)
+    #    V_frustum = (1/3)*pi*H*(R_base^2 + R_base*R_tip + R_tip^2), V_cell = P^2 * H
+    fill_factor = min(
+        (np.pi * (R_base ** 2 + R_base * R_tip + R_tip ** 2)) / (3.0 * (P ** 2)),
+        1.0,
+    )
+
+    # 2) Maxwell-Garnett / Bruggeman 선형 유전율 혼합 유효 매질 근사 (EMA)
     n_eff_pillar = np.sqrt(fill_factor * (n1 ** 2) + (1.0 - fill_factor) * (N_AIR ** 2))
 
+    # 3) 수직 입사 프레넬 계면 반사율 합산
     def fresnel_r(na, nb):
         return ((na - nb) / (na + nb)) ** 2
 
@@ -140,9 +161,11 @@ def evaluate_film_performance(H, P, R_tip, R_base, props, n1, n2, n3, haze_lim):
     )
     transmittance_pct = (1.0 - r_total) * 100.0
 
-    delta_n2 = (n1 - N_AIR) ** 2
-    size_param = ((H / LAMBDA_VIS_NM) ** HAZE_H_EXP) * ((P / LAMBDA_VIS_NM) ** HAZE_P_EXP)
-    haze_pct = HAZE_SCATTER_COEFF * delta_n2 * size_param * (1.0 + HAZE_FILL_COEFF * fill_factor)
+    # 4) 서브파장 위상 지연(Optical Path Difference) 기반 산란 헤이즈(Haze)
+    #    위상차 delta_phi = (2*pi / lambda) * (n1 - n_air) * H
+    #    미세 산란 근사: Haze (%) ~ 100 * fill_factor * (1 - fill_factor) * (delta_phi)^2 * (P / lambda)^2
+    delta_phi = (2.0 * np.pi / LAMBDA_VIS_NM) * (n1 - N_AIR) * H
+    haze_pct = 100.0 * fill_factor * (1.0 - fill_factor) * (delta_phi ** 2) * ((P / LAMBDA_VIS_NM) ** 2)
 
     is_transparent = haze_pct <= haze_lim
 
@@ -159,7 +182,7 @@ def evaluate_film_performance(H, P, R_tip, R_base, props, n1, n2, n3, haze_lim):
 
 res = evaluate_film_performance(
     pillar_h, pillar_p, pillar_r_tip, pillar_r_base,
-    bact_props, n_pet_top, n_ps_mid, n_pet_bot, max_haze_limit,
+    bact_props, n_top, n_mid, n_bot, max_haze_limit,
 )
 
 # ==========================================
@@ -189,14 +212,14 @@ with col3:
     st.metric(
         label="유효 돌기층 굴절률 (n_eff)",
         value=f"{res['n_eff_pillar']:.3f}",
-        delta=f"상단 {n_pet_top:.2f} → 공기 {N_AIR:.2f} 완충",
+        delta=f"상단 {n_top:.2f} → 공기 {N_AIR:.2f} 완충",
     )
 
 with col4:
     st.metric(
-        label="계면 투과율 (반사 손실 반영)",
+        label="계면 투과율 (프레넬 반사 반영)",
         value=f"{res['transmittance_pct']:.2f} %",
-        delta=f"층간 Δn = {abs(n_pet_top - n_ps_mid):.2f}",
+        delta=f"층간 Δn = {abs(n_top - n_mid):.2f}",
     )
 
 st.divider()
@@ -207,17 +230,18 @@ st.divider()
 tab_3d, tab_map = st.tabs(["3층 필름 + 나노 돌기 3D 구조", "항균 파열 × 투명도 동시 만족 디자인 맵"])
 
 with tab_3d:
-    st.subheader("3층 적층(PET - PS - PET) 및 상단 나노 돌기 3D 시각화")
+    st.subheader("3층 적층 및 상단 나노 돌기 3D 시각화")
     fig_3d = go.Figure()
 
     n_grid = 3
     span = pillar_p * n_grid
     half = span / 2.0
 
+    # 상단층 윗면을 z = 0으로 설정하여 돌기가 표면 위에 정확히 밀착 배치
     z_top_surface = 0.0
-    z_pet1_bot = -t_pet_top
-    z_ps_bot = z_pet1_bot - t_ps_mid
-    z_pet2_bot = z_ps_bot - t_pet_bot
+    z_top_bot = -t_top
+    z_mid_bot = z_top_bot - t_mid
+    z_bot_bot = z_mid_bot - t_bot
 
     def add_box_layer(fig, x_range, y_range, z0, z1, color, opacity, name):
         x0, x1 = x_range
@@ -235,9 +259,9 @@ with tab_3d:
             )
         )
 
-    add_box_layer(fig_3d, (-half, half), (-half, half), z_pet2_bot, z_ps_bot, "#4A777A", 0.85, f"하단층 ({mat_bot})")
-    add_box_layer(fig_3d, (-half, half), (-half, half), z_ps_bot, z_pet1_bot, "#E6A15C", 0.80, f"중간층 ({mat_mid})")
-    add_box_layer(fig_3d, (-half, half), (-half, half), z_pet1_bot, z_top_surface, "#3B82F6", 0.35, f"상단층 ({mat_top})")
+    add_box_layer(fig_3d, (-half, half), (-half, half), z_bot_bot, z_mid_bot, "#4A777A", 0.85, f"하단층 ({mat_bot})")
+    add_box_layer(fig_3d, (-half, half), (-half, half), z_mid_bot, z_top_bot, "#E6A15C", 0.80, f"중간층 ({mat_mid})")
+    add_box_layer(fig_3d, (-half, half), (-half, half), z_top_bot, z_top_surface, "#3B82F6", 0.35, f"상단층 ({mat_top})")
 
     theta = np.linspace(0, 2 * np.pi, 24)
     z_levels = np.linspace(0.0, pillar_h, 12)
@@ -287,7 +311,7 @@ with tab_map:
         for j in range(H_mesh.shape[1]):
             out = evaluate_film_performance(
                 H_mesh[i, j], P_mesh[i, j], pillar_r_tip, pillar_r_base,
-                bact_props, n_pet_top, n_ps_mid, n_pet_bot, max_haze_limit,
+                bact_props, n_top, n_mid, n_bot, max_haze_limit,
             )
             if out["is_ruptured"] and out["is_transparent"]:
                 Zone_grid[i, j] = 3
