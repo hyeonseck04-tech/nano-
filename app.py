@@ -95,22 +95,28 @@ with col4:
 
 st.divider()
 
-# --- 2. 나노 구조 3D 모델링 ---
+# --- 2. 나노 구조 3D 모델링 (와이어프레임·그라데이션 표면 스타일) ---
 st.header("2. 나노 구조 3D 모델링")
 st.write(
     f"현재 기하 설정 — 높이 H: `{H:.1f} nm`, 상단/하단 직경: `{D_top:.1f} / {D_bot:.1f} nm`, "
     f"간격 Pitch: `{Pitch:.1f} nm`, 시점(elev/azim): `{elev:.0f}° / {azim:.0f}°`"
 )
 
-fig_3d = plt.figure(figsize=(7.5, 4.8))
+fig_3d = plt.figure(figsize=(8.0, 5.2))
 ax_3d = fig_3d.add_subplot(111, projection="3d")
 
 r_top = D_top / 2.0
 r_bot = D_bot / 2.0
-theta = np.linspace(0.0, 2.0 * np.pi, 28)
-z_vals = np.linspace(0.0, H, 2)
+n_theta = 36
+n_z = 16
+theta = np.linspace(0.0, 2.0 * np.pi, n_theta)
+z_vals = np.linspace(0.0, H, n_z)
 TH, ZZ = np.meshgrid(theta, z_vals)
-RR = r_bot + (r_top - r_bot) * (ZZ / H)
+RR = r_bot + (r_top - r_bot) * (ZZ / max(H, 1e-6))
+
+# 높이(Z)에 따른 컬러맵 그라데이션 + 격자선 적용
+norm_z = ZZ / max(H, 1e-6)
+cmap = plt.cm.viridis
 
 offsets = [
     (-Pitch / 2.0, -Pitch / 2.0),
@@ -118,22 +124,41 @@ offsets = [
     (-Pitch / 2.0, Pitch / 2.0),
     (Pitch / 2.0, Pitch / 2.0),
 ]
+
 for ox, oy in offsets:
     XX = ox + RR * np.cos(TH)
     YY = oy + RR * np.sin(TH)
-    ax_3d.plot_surface(XX, YY, ZZ, color="#3B82F6", alpha=0.88, edgecolor="none")
+    facecolors = cmap(norm_z)
+    ax_3d.plot_surface(
+        XX,
+        YY,
+        ZZ,
+        facecolors=facecolors,
+        rstride=2,
+        cstride=3,
+        edgecolor="#1E293B",
+        linewidth=0.35,
+        alpha=0.92,
+        antialiased=True,
+    )
+    # 상단 캡 표시
+    top_x = ox + r_top * np.cos(theta)
+    top_y = oy + r_top * np.sin(theta)
+    ax_3d.plot(top_x, top_y, np.full_like(theta, H), color="#0F172A", linewidth=0.9)
 
-half_span = max(Pitch * 1.15, (Pitch + D_bot) * 0.7)
-gx, gy = np.meshgrid([-half_span, half_span], [-half_span, half_span])
-ax_3d.plot_surface(gx, gy, np.zeros_like(gx), color="#94A3B8", alpha=0.22)
+# 기저면 격자
+span = max(Pitch * 1.15, (Pitch + D_bot) * 0.72)
+grid_1d = np.linspace(-span, span, 11)
+GX, GY = np.meshgrid(grid_1d, grid_1d)
+ax_3d.plot_wireframe(GX, GY, np.zeros_like(GX), color="#94A3B8", linewidth=0.5, alpha=0.45)
 
-ax_3d.set_xlim(-half_span, half_span)
-ax_3d.set_ylim(-half_span, half_span)
-ax_3d.set_zlim(0.0, max(H * 1.1, 60.0))
+ax_3d.set_xlim(-span, span)
+ax_3d.set_ylim(-span, span)
+ax_3d.set_zlim(0.0, max(H * 1.15, 60.0))
 ax_3d.set_xlabel("X (nm)")
 ax_3d.set_ylabel("Y (nm)")
-ax_3d.set_zlabel("Z (nm)")
-ax_3d.set_title(f"3D Nanocone Array (H={H:.0f} nm, Pitch={Pitch:.0f} nm)")
+ax_3d.set_zlabel("Height Z (nm)")
+ax_3d.set_title(f"3D Nanocone Array (H={H:.0f} nm, D_top={D_top:.0f} nm, D_bot={D_bot:.0f} nm, Pitch={Pitch:.0f} nm)")
 ax_3d.view_init(elev=elev, azim=azim)
 st.pyplot(fig_3d)
 plt.close(fig_3d)
@@ -157,13 +182,13 @@ material_colors = {
 
 fig_film, ax_film = plt.subplots(figsize=(7.5, 3.0))
 layers_info = [
-    ("1층 (상단)", layer1_mat, t_layer1),
-    ("2층 (중간)", layer2_mat, t_layer2),
-    ("3층 (하단)", layer3_mat, t_layer3),
+    ("Layer 1 (Top)", layer1_mat, t_layer1),
+    ("Layer 2 (Mid)", layer2_mat, t_layer2),
+    ("Layer 3 (Bot)", layer3_mat, t_layer3),
 ]
 
 y_cursor = 0.0
-for idx, (label, mat, thick) in enumerate(layers_info):
+for label, mat, thick in layers_info:
     y_bottom = y_cursor - thick
     color = material_colors.get(mat, "#475569")
     rect = plt.Rectangle(
@@ -173,7 +198,7 @@ for idx, (label, mat, thick) in enumerate(layers_info):
         facecolor=color,
         edgecolor="#0F172A",
         linewidth=1.0,
-        alpha=0.85,
+        alpha=0.88,
     )
     ax_film.add_patch(rect)
     ax_film.text(
@@ -193,7 +218,7 @@ pad = max(total_thick * 0.06, 4.0)
 ax_film.set_xlim(0.0, 100.0)
 ax_film.set_ylim(-total_thick - pad, pad)
 ax_film.set_xticks([])
-ax_film.set_ylabel("두께 누적 (nm)")
-ax_film.set_title(f"3층 필름 적층 단면 (총 두께: {total_thick:.0f} nm)")
+ax_film.set_ylabel("Thickness (nm)")
+ax_film.set_title(f"3-Layer Film Cross Section (Total: {total_thick:.0f} nm)")
 st.pyplot(fig_film)
 plt.close(fig_film)
