@@ -12,6 +12,14 @@ st.set_page_config(
 
 plt.rcParams["axes.unicode_minus"] = False
 
+FILM_MATERIALS = {
+    "PET": {"n": 1.57, "color": "#72efdd"},
+    "PS": {"n": 1.59, "color": "#90e0ef"},
+    "PMMA": {"n": 1.49, "color": "#a8dadc"},
+    "PC": {"n": 1.58, "color": "#bde0fe"},
+    "COC": {"n": 1.53, "color": "#cdb4db"},
+}
+
 
 def calc_membrane_state(
     z_norm: np.ndarray,
@@ -287,14 +295,20 @@ def make_interactive_film_model(
     t_layer1: float,
     t_layer2: float,
     t_layer3: float,
+    mat1_name: str,
+    mat1_color: str,
+    mat2_name: str,
+    mat2_color: str,
+    mat3_name: str,
+    mat3_color: str,
 ):
     """
     [3. 3층 필름 모델 - 마우스 3D 회전 가능]
     - 상단 필름(Layer 1) 윗면과 돌기 아랫면을 z = 0.0에서 빈틈없이 접합
     - 돌기는 z = 0.0 ~ H 영역에만 위치해 필름 내부를 통과하지 않음
+    - 돌기와 1층 필름을 동일 색상 톤으로 통일하고 층별 성분을 범례에 표시
     """
     span = pitch * 1.85
-    pillar_and_l1_color = "#72efdd"
     film_top_z = 0.0
 
     z_l1_top = film_top_z
@@ -314,9 +328,9 @@ def make_interactive_film_model(
         span,
         z_l1_bot,
         z_l1_top,
-        color=pillar_and_l1_color,
+        color=mat1_color,
         opacity=0.22,
-        name="Layer 1 (Top Film)",
+        name=f"Layer 1 ({mat1_name})",
         showlegend=True,
     )
     _add_plotly_box(
@@ -327,9 +341,9 @@ def make_interactive_film_model(
         span,
         z_l2_bot,
         z_l2_top,
-        color="#90e0ef",
+        color=mat2_color,
         opacity=0.24,
-        name="Layer 2 (Middle Film)",
+        name=f"Layer 2 ({mat2_name})",
         showlegend=True,
     )
     _add_plotly_box(
@@ -340,9 +354,9 @@ def make_interactive_film_model(
         span,
         z_l3_bot,
         z_l3_top,
-        color="#adb5bd",
+        color=mat3_color,
         opacity=0.28,
-        name="Layer 3 (Bottom Film)",
+        name=f"Layer 3 ({mat3_name})",
         showlegend=True,
     )
 
@@ -363,10 +377,10 @@ def make_interactive_film_model(
                     x=Xp,
                     y=Yp,
                     z=Z_p,
-                    colorscale=[[0, pillar_and_l1_color], [1, pillar_and_l1_color]],
+                    colorscale=[[0, mat1_color], [1, mat1_color]],
                     showscale=False,
                     opacity=0.38,
-                    name="Nanopillars (Attached to Layer 1)",
+                    name=f"Nanopillars ({mat1_name} tone)",
                     showlegend=first_pillar,
                     hoverinfo="skip",
                 )
@@ -386,7 +400,7 @@ def make_interactive_film_model(
             )
 
     fig.update_layout(
-        title="Interactive 3D View: 3-Layer Film & Attached Nanopillars (Drag to Rotate)",
+        title=f"Interactive 3D View: {mat1_name} / {mat2_name} / {mat3_name} Film & Nanopillars",
         height=620,
         margin=dict(l=0, r=0, t=45, b=0),
         scene=dict(
@@ -465,6 +479,7 @@ def plot_pillar_trends(
     E_2d: float,
     eps_crit: float,
     current_H: float,
+    n_pillar: float = 1.57,
 ):
     """돌기 높이 변화에 따른 살균력 지수, 접촉각, 가시광선 투과성 추이 그래프"""
     H_grid = np.linspace(50.0, 400.0, 80)
@@ -475,6 +490,7 @@ def plot_pillar_trends(
         pitch=pitch,
         E_2d=E_2d,
         eps_crit=eps_crit,
+        n_pillar=n_pillar,
     )
 
     fig, axes = plt.subplots(1, 3, figsize=(15, 4.5), dpi=130)
@@ -514,6 +530,8 @@ def plot_pillar_trends(
 st.title("나노돌기 막 변형·파열 시뮬레이터 & 3D 모델링")
 st.caption("1. 시뮬레이션 그래프, 2. 기존 나노 구조 3D 모델링, 3. 마우스 회전 3층 필름 모델, 4. 돌기 변화 특성 추이를 표시합니다.")
 
+material_options = list(FILM_MATERIALS.keys()) + ["사용자 지정(Custom)"]
+
 with st.sidebar:
     st.header("1. 나노돌기 기하 치수")
     H = st.slider("돌기 높이 H (nm)", min_value=50.0, max_value=450.0, value=200.0, step=5.0)
@@ -525,7 +543,31 @@ with st.sidebar:
     E_2d = st.slider("2D 탄성 계수 E_2D (mN/m)", min_value=50.0, max_value=500.0, value=200.0, step=10.0)
     eps_crit = st.slider("임계 면적 변형률 ε_crit (%)", min_value=0.5, max_value=20.0, value=4.0, step=0.5)
 
-    st.header("3. 3층 필름 두께 및 2번 3D 시점")
+    st.header("3. 3층 필름 성분·두께 및 2번 3D 시점")
+    mat1_choice = st.selectbox("1층(상단) 성분", material_options, index=0)
+    if mat1_choice == "사용자 지정(Custom)":
+        mat1_name = st.text_input("1층 성분명", value="Custom_L1")
+        mat1_color = st.color_picker("1층·돌기 색상", value="#72efdd")
+    else:
+        mat1_name = mat1_choice
+        mat1_color = FILM_MATERIALS[mat1_choice]["color"]
+
+    mat2_choice = st.selectbox("2층(중간) 성분", material_options, index=1)
+    if mat2_choice == "사용자 지정(Custom)":
+        mat2_name = st.text_input("2층 성분명", value="Custom_L2")
+        mat2_color = st.color_picker("2층 색상", value="#90e0ef")
+    else:
+        mat2_name = mat2_choice
+        mat2_color = FILM_MATERIALS[mat2_choice]["color"]
+
+    mat3_choice = st.selectbox("3층(하단) 성분", material_options, index=0)
+    if mat3_choice == "사용자 지정(Custom)":
+        mat3_name = st.text_input("3층 성분명", value="Custom_L3")
+        mat3_color = st.color_picker("3층 색상", value="#adb5bd")
+    else:
+        mat3_name = mat3_choice
+        mat3_color = FILM_MATERIALS[mat3_choice]["color"]
+
     t_layer1 = st.slider("1층(상단) 두께 t_layer1 (nm)", min_value=5.0, max_value=120.0, value=30.0, step=5.0)
     t_layer2 = st.slider("2층(중간) 두께 t_layer2 (nm)", min_value=5.0, max_value=120.0, value=30.0, step=5.0)
     t_layer3 = st.slider("3층(하단) 두께 t_layer3 (nm)", min_value=5.0, max_value=120.0, value=30.0, step=5.0)
@@ -537,6 +579,7 @@ R_bot = d_bot / 2.0
 z_norm = np.linspace(0.0, 1.0, 400)
 sim = calc_membrane_state(z_norm, H, R_top, R_bot, pitch, E_2d, eps_crit)
 tension_crit = E_2d * (eps_crit / 100.0)
+n_pillar_active = FILM_MATERIALS.get(mat1_name, {}).get("n", 1.57)
 
 col1, col2, col3, col4 = st.columns(4)
 col1.metric("단위 셀 등가 반경", f"{sim['r_cell']:.2f} nm")
@@ -568,8 +611,22 @@ fig_3d = make_3d_nanostructure(H, R_top, R_bot, pitch, sim, elev=elev, azim=azim
 st.pyplot(fig_3d, use_container_width=True)
 
 st.divider()
-st.subheader("3. 3층 필름 모델 (마우스 드래그로 3D 회전)")
-fig_film = make_interactive_film_model(H, R_top, R_bot, pitch, t_layer1, t_layer2, t_layer3)
+st.subheader(f"3. 3층 필름 모델 ({mat1_name} / {mat2_name} / {mat3_name})")
+fig_film = make_interactive_film_model(
+    H=H,
+    R_top=R_top,
+    R_bot=R_bot,
+    pitch=pitch,
+    t_layer1=t_layer1,
+    t_layer2=t_layer2,
+    t_layer3=t_layer3,
+    mat1_name=mat1_name,
+    mat1_color=mat1_color,
+    mat2_name=mat2_name,
+    mat2_color=mat2_color,
+    mat3_name=mat3_name,
+    mat3_color=mat3_color,
+)
 st.plotly_chart(fig_film, use_container_width=True)
 
 st.divider()
@@ -581,5 +638,6 @@ fig_trends = plot_pillar_trends(
     E_2d=E_2d,
     eps_crit=eps_crit,
     current_H=H,
+    n_pillar=n_pillar_active,
 )
 st.pyplot(fig_trends, use_container_width=True)
