@@ -46,7 +46,6 @@ def calc_membrane_state(
         rupture_z_norm = float(z_norm[idx])
         rupture_z_nm = float(z_abs[idx])
     else:
-        idx = len(z_norm) - 1
         ruptured = False
         rupture_z_norm = None
         rupture_z_nm = None
@@ -223,23 +222,40 @@ def make_3d_nanostructure(
     return fig
 
 
-def _draw_film_layer(ax, x_min, x_max, y_min, y_max, z_bot, z_top, color, edge_color="#2b2d42", alpha=0.5):
-    """필름 한 개 층의 상·하·측면과 경계선을 3D 블록으로 그립니다."""
+def _draw_film_layer(ax, x_min, x_max, y_min, y_max, z_bot, z_top, color, edge_color="#2b2d42", alpha=0.3):
+    """필름 한 개 층의 상·하·측면과 경계선을 반투명 3D 블록으로 그립니다."""
     xs = np.linspace(x_min, x_max, 2)
     ys = np.linspace(y_min, y_max, 2)
     zs = np.linspace(z_bot, z_top, 2)
 
     XX, YY = np.meshgrid(xs, ys)
-    ax.plot_surface(XX, YY, np.full_like(XX, z_top), color=color, alpha=alpha, edgecolor=edge_color, linewidth=0.6)
-    ax.plot_surface(XX, YY, np.full_like(XX, z_bot), color=color, alpha=min(alpha + 0.08, 0.9), edgecolor=edge_color, linewidth=0.6)
+    ax.plot_surface(
+        XX,
+        YY,
+        np.full_like(XX, z_top),
+        color=color,
+        alpha=alpha,
+        edgecolor=edge_color,
+        linewidth=0.5,
+    )
+    ax.plot_surface(
+        XX,
+        YY,
+        np.full_like(XX, z_bot),
+        color=color,
+        alpha=min(alpha + 0.05, 0.65),
+        edgecolor=edge_color,
+        linewidth=0.5,
+    )
 
     SX, SZ = np.meshgrid(xs, zs)
-    ax.plot_surface(SX, np.full_like(SX, y_min), SZ, color=color, alpha=alpha, edgecolor=edge_color, linewidth=0.4)
-    ax.plot_surface(SX, np.full_like(SX, y_max), SZ, color=color, alpha=alpha, edgecolor=edge_color, linewidth=0.4)
+    ax.plot_surface(SX, np.full_like(SX, y_min), SZ, color=color, alpha=alpha, edgecolor=edge_color, linewidth=0.35)
+    ax.plot_surface(SX, np.full_like(SX, y_max), SZ, color=color, alpha=alpha, edgecolor=edge_color, linewidth=0.35)
 
     SY, SZ2 = np.meshgrid(ys, zs)
-    ax.plot_surface(np.full_like(SY, x_min), SY, SZ2, color=color, alpha=alpha, edgecolor=edge_color, linewidth=0.4)
-    ax.plot_surface(np.full_like(SY, x_max), SY, SZ2, color=color, alpha=alpha, edgecolor=edge_color, linewidth=0.4)
+    ax.plot_surface(np.full_like(SY, x_min), SY, SZ2, color=color, alpha=alpha, edgecolor=edge_color, linewidth=0.35)
+    ax.plot_surface(np.full_like(SY, x_max), SY, SZ2, color=color, alpha=alpha, edgecolor=edge_color, linewidth=0.35)
+
 
 def make_film_model(
     H: float,
@@ -264,7 +280,6 @@ def make_film_model(
     span = pitch * 1.85
     pillar_and_l1_color = "#72efdd"
 
-    # 서로 맞닿은 3개 필름 층 (간격 없이 연속 적층, 반투명 처리)
     z_l1_top = 0.0
     z_l1_bot = -t_layer1
     z_l2_top = z_l1_bot
@@ -309,7 +324,6 @@ def make_film_model(
         alpha=0.32,
     )
 
-    # 돌기 아랫면(z = 0.0)을 첫 번째 필름 윗면(z = 0.0)에 연결해 z = H까지 생성
     z_vals = np.linspace(0.0, H, 24)
     R_p = R_bot + (R_top - R_bot) * (z_vals / H)
 
@@ -331,8 +345,6 @@ def make_film_model(
                 edgecolor="#0f766e",
                 linewidth=0.35,
             )
-
-            # 상단 필름 윗면(z = 0.0)과 돌기 아랫면 접합 경계선
             ax_3d.plot(
                 ox + R_bot * np.cos(theta),
                 oy + R_bot * np.sin(theta),
@@ -382,3 +394,65 @@ def make_film_model(
     ax_3d.view_init(elev=elev, azim=azim)
     fig.tight_layout()
     return fig
+
+
+st.title("나노돌기 막 변형·파열 시뮬레이터 & 3D 모델링")
+st.caption("시뮬레이션 그래프, 나노 구조 3D 모델링, 그리고 반투명 3층 필름과 돌기 모델을 표시합니다.")
+
+with st.sidebar:
+    st.header("1. 나노돌기 기하 치수")
+    H = st.slider("돌기 높이 H (nm)", min_value=50.0, max_value=450.0, value=200.0, step=5.0)
+    d_top = st.slider("상단 직경 D_top (nm)", min_value=10.0, max_value=160.0, value=60.0, step=2.0)
+    d_bot = st.slider("하단 직경 D_bot (nm)", min_value=20.0, max_value=220.0, value=100.0, step=2.0)
+    pitch = st.slider("돌기 간격 Pitch (nm)", min_value=80.0, max_value=350.0, value=170.0, step=5.0)
+
+    st.header("2. 막 물성 및 파열 기준")
+    E_2d = st.slider("2D 탄성 계수 E_2D (mN/m)", min_value=50.0, max_value=500.0, value=200.0, step=10.0)
+    eps_crit = st.slider("임계 면적 변형률 ε_crit (%)", min_value=0.5, max_value=20.0, value=4.0, step=0.5)
+
+    st.header("3. 3층 필름 두께 및 3D 시점")
+    t_layer1 = st.slider("1층(상단) 두께 t_layer1 (nm)", min_value=5.0, max_value=120.0, value=30.0, step=5.0)
+    t_layer2 = st.slider("2층(중간) 두께 t_layer2 (nm)", min_value=5.0, max_value=120.0, value=30.0, step=5.0)
+    t_layer3 = st.slider("3층(하단) 두께 t_layer3 (nm)", min_value=5.0, max_value=120.0, value=30.0, step=5.0)
+    elev = st.slider("앙각 elev (deg)", min_value=5.0, max_value=75.0, value=24.0, step=1.0)
+    azim = st.slider("방위각 azim (deg)", min_value=-180.0, max_value=180.0, value=-55.0, step=5.0)
+
+R_top = d_top / 2.0
+R_bot = d_bot / 2.0
+z_norm = np.linspace(0.0, 1.0, 400)
+sim = calc_membrane_state(z_norm, H, R_top, R_bot, pitch, E_2d, eps_crit)
+tension_crit = E_2d * (eps_crit / 100.0)
+
+col1, col2, col3, col4 = st.columns(4)
+col1.metric("단위 셀 등가 반경", f"{sim['r_cell']:.2f} nm")
+col2.metric("최대 면적 변형률", f"{sim['max_strain_pct']:.2f} %", delta=f"임계 {eps_crit:.1f}%")
+col3.metric(
+    "최대 막 장력",
+    f"{sim['max_tension_mNm']:.2f} mN/m",
+    delta=f"임계 {tension_crit:.1f} mN/m",
+)
+if sim["ruptured"]:
+    pct_of_h = (sim["rupture_z_nm"] / H) * 100.0
+    col4.metric(
+        "파열 판정",
+        "RUPTURE (파열)",
+        delta=f"{sim['rupture_z_nm']:.1f} nm ({pct_of_h:.1f}%)",
+        delta_color="inverse",
+    )
+else:
+    col4.metric("파열 판정", "INTACT (미파열)", delta="임계 미도달", delta_color="normal")
+
+st.divider()
+st.subheader("1. 시뮬레이션 그래프")
+fig_graph = make_graph_only(H, R_top, R_bot, pitch, E_2d, eps_crit, sim)
+st.pyplot(fig_graph, use_container_width=True)
+
+st.divider()
+st.subheader("2. 나노 구조 3D 모델링")
+fig_3d = make_3d_nanostructure(H, R_top, R_bot, pitch, sim, elev=elev, azim=azim)
+st.pyplot(fig_3d, use_container_width=True)
+
+st.divider()
+st.subheader("3. 3층 필름 모델 (최상단 돌기 적용)")
+fig_film = make_film_model(H, R_top, R_bot, pitch, t_layer1, t_layer2, t_layer3, elev=elev, azim=azim)
+st.pyplot(fig_film, use_container_width=True)
