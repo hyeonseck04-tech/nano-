@@ -74,10 +74,40 @@ def calc_membrane_metrics(
     }
 
 
+def draw_3d_box(ax, x_range, y_range, z_range, facecolor, edgecolor="#0F172A", alpha=0.88):
+    x0, x1 = x_range
+    y0, y1 = y_range
+    z0, z1 = z_range
+
+    # 6개 면(bottom, top, front, back, left, right)
+    faces = [
+        np.array([[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0]]),
+        np.array([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]]),
+        np.array([[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]]),
+        np.array([[x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]]),
+        np.array([[x0, y0, z0], [x0, y1, z0], [x0, y1, z1], [x0, y0, z1]]),
+        np.array([[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]]),
+    ]
+    for face in faces:
+        xs = face[:, 0].reshape(2, 2)
+        ys = face[:, 1].reshape(2, 2)
+        zs = face[:, 2].reshape(2, 2)
+        ax.plot_surface(
+            xs,
+            ys,
+            zs,
+            color=facecolor,
+            edgecolor=edgecolor,
+            linewidth=0.6,
+            alpha=alpha,
+            shade=True,
+        )
+
+
 metrics = calc_membrane_metrics(H, D_top, D_bot, Pitch, E_2D, eps_crit)
 
 st.title("나노돌기 막 변형·파열 시뮬레이터 & 3D 모델링")
-st.caption("그래프는 제외하고 핵심 지표와 2번·3번 모델 이미지를 모두 표시하는 구성입니다.")
+st.caption("그래프는 제외하고 핵심 지표와 2번·3번 3D 모델 이미지를 모두 표시하는 구성입니다.")
 
 col1, col2, col3, col4 = st.columns(4)
 with col1:
@@ -95,26 +125,23 @@ with col4:
 
 st.divider()
 
-# --- 2. 나노 구조 3D 모델링 (와이어프레임·그라데이션 표면 스타일) ---
+# --- 2. 나노 구조 3D 모델링 ---
 st.header("2. 나노 구조 3D 모델링")
 st.write(
     f"현재 기하 설정 — 높이 H: `{H:.1f} nm`, 상단/하단 직경: `{D_top:.1f} / {D_bot:.1f} nm`, "
     f"간격 Pitch: `{Pitch:.1f} nm`, 시점(elev/azim): `{elev:.0f}° / {azim:.0f}°`"
 )
 
-fig_3d = plt.figure(figsize=(8.0, 5.2))
+fig_3d = plt.figure(figsize=(8.2, 5.2))
 ax_3d = fig_3d.add_subplot(111, projection="3d")
 
 r_top = D_top / 2.0
 r_bot = D_bot / 2.0
-n_theta = 36
-n_z = 16
-theta = np.linspace(0.0, 2.0 * np.pi, n_theta)
-z_vals = np.linspace(0.0, H, n_z)
+theta = np.linspace(0.0, 2.0 * np.pi, 36)
+z_vals = np.linspace(0.0, H, 16)
 TH, ZZ = np.meshgrid(theta, z_vals)
 RR = r_bot + (r_top - r_bot) * (ZZ / max(H, 1e-6))
 
-# 높이(Z)에 따른 컬러맵 그라데이션 + 격자선 적용
 norm_z = ZZ / max(H, 1e-6)
 cmap = plt.cm.viridis
 
@@ -128,12 +155,11 @@ offsets = [
 for ox, oy in offsets:
     XX = ox + RR * np.cos(TH)
     YY = oy + RR * np.sin(TH)
-    facecolors = cmap(norm_z)
     ax_3d.plot_surface(
         XX,
         YY,
         ZZ,
-        facecolors=facecolors,
+        facecolors=cmap(norm_z),
         rstride=2,
         cstride=3,
         edgecolor="#1E293B",
@@ -141,12 +167,14 @@ for ox, oy in offsets:
         alpha=0.92,
         antialiased=True,
     )
-    # 상단 캡 표시
-    top_x = ox + r_top * np.cos(theta)
-    top_y = oy + r_top * np.sin(theta)
-    ax_3d.plot(top_x, top_y, np.full_like(theta, H), color="#0F172A", linewidth=0.9)
+    ax_3d.plot(
+        ox + r_top * np.cos(theta),
+        oy + r_top * np.sin(theta),
+        np.full_like(theta, H),
+        color="#0F172A",
+        linewidth=0.9,
+    )
 
-# 기저면 격자
 span = max(Pitch * 1.15, (Pitch + D_bot) * 0.72)
 grid_1d = np.linspace(-span, span, 11)
 GX, GY = np.meshgrid(grid_1d, grid_1d)
@@ -155,17 +183,18 @@ ax_3d.plot_wireframe(GX, GY, np.zeros_like(GX), color="#94A3B8", linewidth=0.5, 
 ax_3d.set_xlim(-span, span)
 ax_3d.set_ylim(-span, span)
 ax_3d.set_zlim(0.0, max(H * 1.15, 60.0))
-ax_3d.set_xlabel("X (nm)")
-ax_3d.set_ylabel("Y (nm)")
-ax_3d.set_zlabel("Height Z (nm)")
-ax_3d.set_title(f"3D Nanocone Array (H={H:.0f} nm, D_top={D_top:.0f} nm, D_bot={D_bot:.0f} nm, Pitch={Pitch:.0f} nm)")
+ax_3d.set_xlabel("X (nm)", labelpad=8)
+ax_3d.set_ylabel("Y (nm)", labelpad=8)
+ax_3d.set_zlabel("Z (nm)", labelpad=8)
+ax_3d.set_title(f"3D Nanocone Array (H={H:.0f} nm, Pitch={Pitch:.0f} nm)")
 ax_3d.view_init(elev=elev, azim=azim)
+fig_3d.tight_layout()
 st.pyplot(fig_3d)
 plt.close(fig_3d)
 
 st.divider()
 
-# --- 3. 3층 필름 모델 ---
+# --- 3. 3층 필름 모델 (3D 입체 적층 블록) ---
 st.header("3. 3층 필름 모델")
 st.write(
     f"적층 구조 — 1층: `{layer1_mat}` (`{t_layer1:.0f} nm`) / "
@@ -180,45 +209,46 @@ material_colors = {
     "PC": "#7C3AED",
 }
 
-fig_film, ax_film = plt.subplots(figsize=(7.5, 3.0))
-layers_info = [
-    ("Layer 1 (Top)", layer1_mat, t_layer1),
-    ("Layer 2 (Mid)", layer2_mat, t_layer2),
-    ("Layer 3 (Bot)", layer3_mat, t_layer3),
-]
-
-y_cursor = 0.0
-for label, mat, thick in layers_info:
-    y_bottom = y_cursor - thick
-    color = material_colors.get(mat, "#475569")
-    rect = plt.Rectangle(
-        (0.0, y_bottom),
-        100.0,
-        thick,
-        facecolor=color,
-        edgecolor="#0F172A",
-        linewidth=1.0,
-        alpha=0.88,
-    )
-    ax_film.add_patch(rect)
-    ax_film.text(
-        50.0,
-        y_bottom + thick / 2.0,
-        f"{label}: {mat} ({thick:.0f} nm)",
-        ha="center",
-        va="center",
-        color="white",
-        fontsize=9.5,
-        fontweight="bold",
-    )
-    y_cursor = y_bottom
+fig_film_3d = plt.figure(figsize=(8.2, 5.2))
+ax_film = fig_film_3d.add_subplot(111, projection="3d")
 
 total_thick = t_layer1 + t_layer2 + t_layer3
-pad = max(total_thick * 0.06, 4.0)
-ax_film.set_xlim(0.0, 100.0)
-ax_film.set_ylim(-total_thick - pad, pad)
-ax_film.set_xticks([])
-ax_film.set_ylabel("Thickness (nm)")
-ax_film.set_title(f"3-Layer Film Cross Section (Total: {total_thick:.0f} nm)")
-st.pyplot(fig_film)
-plt.close(fig_film)
+box_xy = max(total_thick * 0.9, 60.0)
+x_lim = (-box_xy / 2.0, box_xy / 2.0)
+y_lim = (-box_xy / 2.0, box_xy / 2.0)
+
+# 위에서부터 1층(상단), 2층(중간), 3층(하단) 순으로 3D 블록 적층
+z_top = total_thick
+layers_3d = [
+    ("L1", layer1_mat, t_layer1),
+    ("L2", layer2_mat, t_layer2),
+    ("L3", layer3_mat, t_layer3),
+]
+
+for tag, mat, thick in layers_3d:
+    z_bot = z_top - thick
+    color = material_colors.get(mat, "#475569")
+    draw_3d_box(ax_film, x_lim, y_lim, (z_bot, z_top), facecolor=color, alpha=0.86)
+    ax_film.text(
+        box_xy * 0.56,
+        0.0,
+        (z_bot + z_top) / 2.0,
+        f"{tag}: {mat} ({thick:.0f}nm)",
+        color="#0F172A",
+        fontsize=8.5,
+        fontweight="bold",
+        va="center",
+    )
+    z_top = z_bot
+
+ax_film.set_xlim(-box_xy * 0.6, box_xy * 0.95)
+ax_film.set_ylim(-box_xy * 0.6, box_xy * 0.6)
+ax_film.set_zlim(0.0, max(total_thick * 1.12, 20.0))
+ax_film.set_xlabel("X (nm)", labelpad=8)
+ax_film.set_ylabel("Y (nm)", labelpad=8)
+ax_film.set_zlabel("Thickness Z (nm)", labelpad=8)
+ax_film.set_title(f"3D 3-Layer Film Stack (Total: {total_thick:.0f} nm)")
+ax_film.view_init(elev=elev, azim=azim)
+fig_film_3d.tight_layout()
+st.pyplot(fig_film_3d)
+plt.close(fig_film_3d)
