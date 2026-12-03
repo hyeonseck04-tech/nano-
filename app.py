@@ -47,7 +47,7 @@ MATERIAL_RI_DB = {
 }
 
 st.title("3층(PET-PS-PET) 나노필러 항균 필름: 역학 파열 및 광학 시뮬레이터")
-st.caption("3층 필름 적층 구조와 상단 나노 돌기 3D 모델 및 핵심 지표 시뮬레이터입니다.")
+st.caption("나노 돌기 단독 3D 모델, 슬림화된 3층 필름 적층 3D 구조, 핵심 성능 지표 시뮬레이터입니다.")
 
 # ==========================================
 # 1. 사이드바: 설계 변수 및 재료 선택
@@ -63,7 +63,6 @@ with st.sidebar:
     st.header("2. 대상 세균 선택")
     bact_preset = st.selectbox("대상 균종", list(BACTERIA_DB.keys()))
     bact_props = BACTERIA_DB[bact_preset]
-
     st.info(
         f"**적용된 고유 물성 ({bact_preset})**\n"
         f"- 면 팽창 탄성계수 $K_A$: `{bact_props['K_A']} N/m`\n"
@@ -86,9 +85,18 @@ with st.sidebar:
     t_top = st.slider("상단층 두께 (nm)", 100, 1000, 300, 50)
     t_mid = st.slider("중간층 두께 (nm)", 100, 1000, 250, 50)
     t_bot = st.slider("하단층 두께 (nm)", 100, 1000, 350, 50)
-
     max_haze_limit = st.slider("허용 최대 광학 헤이즈 상한 (%)", 0.5, 5.0, 2.0, 0.1)
 
+    st.divider()
+    st.header("4. 3D 시각화 비율 옵션")
+    film_vis_scale = st.slider(
+        "3층 필름 시각화 두께 배율",
+        min_value=0.05,
+        max_value=0.60,
+        value=0.18,
+        step=0.01,
+        help="3D 적층 모델에서 필름 층을 얇고 슬림하게 표시하기 위한 시각적 스케일 배율입니다.",
+    )
 
 # ==========================================
 # 2. 물리·광학 계산 함수
@@ -159,15 +167,21 @@ def evaluate_film_performance(H, P, R_tip, R_base, props, n1, n2, n3, haze_lim):
 
 
 res = evaluate_film_performance(
-    pillar_h, pillar_p, pillar_r_tip, pillar_r_base,
-    bact_props, n_top, n_mid, n_bot, max_haze_limit,
+    pillar_h,
+    pillar_p,
+    pillar_r_tip,
+    pillar_r_base,
+    bact_props,
+    n_top,
+    n_mid,
+    n_bot,
+    max_haze_limit,
 )
 
 # ==========================================
 # 3. 상단 핵심 요약 KPI
 # ==========================================
 col1, col2, col3, col4 = st.columns(4)
-
 with col1:
     status_bact = "파열 달성 (항균 OK)" if res["is_ruptured"] else "미파열 (치수 보완 필요)"
     st.metric(
@@ -176,7 +190,6 @@ with col1:
         delta=f"임계비 {res['rupture_ratio']:.2f}x ({status_bact})",
         delta_color="normal" if res["is_ruptured"] else "inverse",
     )
-
 with col2:
     status_opt = "투명도 OK" if res["is_transparent"] else "헤이즈 초과 (NG)"
     st.metric(
@@ -185,14 +198,12 @@ with col2:
         delta=f"상한 {max_haze_limit:.1f}% ({status_opt})",
         delta_color="normal" if res["is_transparent"] else "inverse",
     )
-
 with col3:
     st.metric(
         label="유효 돌기층 굴절률 (n_eff)",
         value=f"{res['n_eff_pillar']:.3f}",
         delta=f"상단 {n_top:.2f} → 공기 {N_AIR:.2f} 완충",
     )
-
 with col4:
     st.metric(
         label="계면 투과율 (프레넬 반사 반영)",
@@ -203,24 +214,98 @@ with col4:
 st.divider()
 
 # ==========================================
-# 4. 3층 필름 + 상단 나노 돌기 3D 모델 (그래프 제외)
+# 4. 3D 모델링 (돌기 단독 3D + 슬림 3층 필름 3D)
 # ==========================================
-st.subheader("3층 필름 단면 및 상단 나노 돌기 3D 구조")
-
 n_grid = 3
 span = pillar_p * n_grid
 half = span / 2.0
 
-z_top_surface = 0.0
-z_top_bot = -t_top
-z_mid_bot = z_top_bot - t_mid
-z_bot_bot = z_mid_bot - t_bot
-
-theta = np.linspace(0, 2 * np.pi, 24)
-z_levels = np.linspace(0.0, pillar_h, 12)
+theta = np.linspace(0, 2 * np.pi, 28)
+z_levels = np.linspace(0.0, pillar_h, 14)
 Theta, Z_grid = np.meshgrid(theta, z_levels)
 R_grid = pillar_r_base + (pillar_r_tip - pillar_r_base) * (Z_grid / pillar_h)
 offsets = [(ix - (n_grid - 1) / 2.0) * pillar_p for ix in range(n_grid)]
+
+# 4-1. 나노 돌기 단독 3D 모델
+st.subheader("4-1. 나노 돌기 단독 3D 모델")
+st.caption(f"기재층을 제외한 상단 나노 돌기 배열 단독 형상 (H={pillar_h} nm, Pitch={pillar_p} nm, R_base={pillar_r_base} nm → R_tip={pillar_r_tip} nm)")
+
+if HAS_PLOTLY:
+    fig_pillar_only = go.Figure()
+    first_p = True
+    for ox in offsets:
+        for oy in offsets:
+            X_p = ox + R_grid * np.cos(Theta)
+            Y_p = oy + R_grid * np.sin(Theta)
+            fig_pillar_only.add_trace(
+                go.Surface(
+                    x=X_p,
+                    y=Y_p,
+                    z=Z_grid,
+                    colorscale=[[0, "#1D4ED8"], [1, "#60A5FA"]],
+                    showscale=False,
+                    opacity=0.96,
+                    name=f"나노 돌기 ({mat_top})",
+                    showlegend=first_p,
+                )
+            )
+            first_p = False
+
+    fig_pillar_only.update_layout(
+        scene=dict(
+            xaxis_title="X (nm)",
+            yaxis_title="Y (nm)",
+            zaxis_title="높이 Z (nm)",
+            aspectmode="data",
+        ),
+        height=460,
+        margin=dict(l=0, r=0, t=20, b=0),
+    )
+    st.plotly_chart(fig_pillar_only, use_container_width=True)
+else:
+    fig_p_mpl = plt.figure(figsize=(8.0, 4.8))
+    ax_p = fig_p_mpl.add_subplot(111, projection="3d")
+    for ox in offsets:
+        for oy in offsets:
+            X_p = ox + R_grid * np.cos(Theta)
+            Y_p = oy + R_grid * np.sin(Theta)
+            ax_p.plot_surface(
+                X_p,
+                Y_p,
+                Z_grid,
+                color="#2563EB",
+                alpha=0.92,
+                edgecolor="#1E3A8A",
+                linewidth=0.3,
+            )
+    ax_p.set_xlim(-half, half)
+    ax_p.set_ylim(-half, half)
+    ax_p.set_zlim(0.0, max(pillar_h, 100.0))
+    ax_p.set_xlabel("X (nm)")
+    ax_p.set_ylabel("Y (nm)")
+    ax_p.set_zlabel("높이 Z (nm)")
+    ax_p.view_init(elev=24, azim=-55)
+    fig_p_mpl.tight_layout()
+    st.pyplot(fig_p_mpl)
+    plt.close(fig_p_mpl)
+
+st.divider()
+
+# 4-2. 3층 필름(얇게 시각화) + 상단 나노 돌기 3D 구조
+st.subheader("4-2. 3층 필름(슬림 시각화) 및 상단 나노 돌기 3D 구조")
+t_top_vis = t_top * film_vis_scale
+t_mid_vis = t_mid * film_vis_scale
+t_bot_vis = t_bot * film_vis_scale
+
+z_top_surface = 0.0
+z_top_bot = -t_top_vis
+z_mid_bot = z_top_bot - t_mid_vis
+z_bot_bot = z_mid_bot - t_bot_vis
+
+st.caption(
+    f"시각화 두께 배율 {film_vis_scale:.2f}x 적용 → 표시 두께: 상단 {t_top_vis:.1f} nm / 중간 {t_mid_vis:.1f} nm / 하단 {t_bot_vis:.1f} nm "
+    f"(실제 설정: {t_top} / {t_mid} / {t_bot} nm)"
+)
 
 if HAS_PLOTLY:
     fig_3d = go.Figure()
@@ -236,14 +321,22 @@ if HAS_PLOTLY:
         k = [0, 7, 2, 3, 6, 7, 1, 1, 5, 5, 7, 6]
         fig.add_trace(
             go.Mesh3d(
-                x=vx, y=vy, z=vz, i=i, j=j, k=k,
-                color=color, opacity=opacity, name=name, showlegend=True,
+                x=vx,
+                y=vy,
+                z=vz,
+                i=i,
+                j=j,
+                k=k,
+                color=color,
+                opacity=opacity,
+                name=name,
+                showlegend=True,
             )
         )
 
-    add_box_layer(fig_3d, (-half, half), (-half, half), z_bot_bot, z_mid_bot, "#4A777A", 0.85, f"하단층 ({mat_bot})")
-    add_box_layer(fig_3d, (-half, half), (-half, half), z_mid_bot, z_top_bot, "#E6A15C", 0.80, f"중간층 ({mat_mid})")
-    add_box_layer(fig_3d, (-half, half), (-half, half), z_top_bot, z_top_surface, "#3B82F6", 0.35, f"상단층 ({mat_top})")
+    add_box_layer(fig_3d, (-half, half), (-half, half), z_bot_bot, z_mid_bot, "#4A777A", 0.88, f"하단층 ({mat_bot})")
+    add_box_layer(fig_3d, (-half, half), (-half, half), z_mid_bot, z_top_bot, "#E6A15C", 0.85, f"중간층 ({mat_mid})")
+    add_box_layer(fig_3d, (-half, half), (-half, half), z_top_bot, z_top_surface, "#3B82F6", 0.45, f"상단층 ({mat_top})")
 
     first_pillar = True
     for ox in offsets:
@@ -252,10 +345,12 @@ if HAS_PLOTLY:
             Y_p = oy + R_grid * np.sin(Theta)
             fig_3d.add_trace(
                 go.Surface(
-                    x=X_p, y=Y_p, z=Z_grid,
+                    x=X_p,
+                    y=Y_p,
+                    z=Z_grid,
                     colorscale=[[0, "#2563EB"], [1, "#60A5FA"]],
                     showscale=False,
-                    opacity=0.92,
+                    opacity=0.94,
                     name=f"나노 돌기 ({mat_top})",
                     showlegend=first_pillar,
                 )
@@ -267,14 +362,15 @@ if HAS_PLOTLY:
             xaxis_title="X (nm)",
             yaxis_title="Y (nm)",
             zaxis_title="Z (nm)",
-            aspectmode="data",
+            aspectmode="manual",
+            aspectratio=dict(x=1.0, y=1.0, z=0.55),
         ),
-        height=600,
+        height=560,
         margin=dict(l=0, r=0, t=20, b=0),
     )
     st.plotly_chart(fig_3d, use_container_width=True)
 else:
-    fig_mpl = plt.figure(figsize=(8.4, 6.0))
+    fig_mpl = plt.figure(figsize=(8.4, 5.6))
     ax = fig_mpl.add_subplot(111, projection="3d")
 
     def plot_mpl_box(z0, z1, color, alpha):
@@ -283,23 +379,24 @@ else:
         ax.plot_surface(xs, ys, np.full_like(xs, z0), color=color, alpha=alpha, edgecolor="#1E293B", linewidth=0.5)
         ax.plot_surface(xs, ys, np.full_like(xs, z1), color=color, alpha=alpha, edgecolor="#1E293B", linewidth=0.5)
 
-    plot_mpl_box(z_bot_bot, z_mid_bot, "#4A777A", 0.75)
-    plot_mpl_box(z_mid_bot, z_top_bot, "#E6A15C", 0.70)
-    plot_mpl_box(z_top_bot, z_top_surface, "#3B82F6", 0.45)
+    plot_mpl_box(z_bot_bot, z_mid_bot, "#4A777A", 0.80)
+    plot_mpl_box(z_mid_bot, z_top_bot, "#E6A15C", 0.75)
+    plot_mpl_box(z_top_bot, z_top_surface, "#3B82F6", 0.50)
 
     for ox in offsets:
         for oy in offsets:
             X_p = ox + R_grid * np.cos(Theta)
             Y_p = oy + R_grid * np.sin(Theta)
-            ax.plot_surface(X_p, Y_p, Z_grid, color="#2563EB", alpha=0.9, edgecolor="#1E3A8A", linewidth=0.3)
+            ax.plot_surface(X_p, Y_p, Z_grid, color="#2563EB", alpha=0.92, edgecolor="#1E3A8A", linewidth=0.3)
 
     ax.set_xlim(-half, half)
     ax.set_ylim(-half, half)
     ax.set_zlim(z_bot_bot, max(pillar_h, 100.0))
+    ax.set_box_aspect((1.0, 1.0, 0.55))
     ax.set_xlabel("X (nm)")
     ax.set_ylabel("Y (nm)")
     ax.set_zlabel("Z (nm)")
-    ax.view_init(elev=24, azim=-55)
+    ax.view_init(elev=22, azim=-55)
     fig_mpl.tight_layout()
     st.pyplot(fig_mpl)
     plt.close(fig_mpl)
