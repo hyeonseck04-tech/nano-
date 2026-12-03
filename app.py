@@ -1,4 +1,5 @@
 import math
+import matplotlib.pyplot as plt
 import numpy as np
 import streamlit as st
 
@@ -31,12 +32,18 @@ elev = st.sidebar.slider("2번 모델 앙각 elev (deg)", min_value=5.0, max_val
 azim = st.sidebar.slider("2번 모델 방위각 azim (deg)", min_value=-180.0, max_value=180.0, value=-55.0, step=1.0)
 
 
-def calc_membrane_metrics(h_nm: float, d_top_nm: float, d_bot_nm: float, pitch_nm: float, e_2d: float, eps_crit_pct: float):
+def calc_membrane_metrics(
+    h_nm: float,
+    d_top_nm: float,
+    d_bot_nm: float,
+    pitch_nm: float,
+    e_2d: float,
+    eps_crit_pct: float,
+):
     r_cell = pitch_nm / math.sqrt(math.pi)
     r_top = d_top_nm / 2.0
     r_bot = d_bot_nm / 2.0
 
-    # 침투 깊이 z/H (0 ~ 1) 스캔으로 최대 면적 변형률 및 임계 도달 깊이 계산
     z_ratios = np.linspace(0.01, 1.0, 200)
     strains_pct = []
     rupture_z = None
@@ -70,7 +77,7 @@ def calc_membrane_metrics(h_nm: float, d_top_nm: float, d_bot_nm: float, pitch_n
 metrics = calc_membrane_metrics(H, D_top, D_bot, Pitch, E_2D, eps_crit)
 
 st.title("나노돌기 막 변형·파열 시뮬레이터 & 3D 모델링")
-st.caption("그래프 출력을 제외하고 핵심 수치 연산과 3D 모델링 섹션만 유지한 구성입니다.")
+st.caption("그래프는 제외하고 핵심 지표와 2번·3번 모델 이미지를 모두 표시하는 구성입니다.")
 
 col1, col2, col3, col4 = st.columns(4)
 with col1:
@@ -88,12 +95,48 @@ with col4:
 
 st.divider()
 
-# --- 2. 나노 구조 3D 모델링 (그래프 제외, 모델 파라미터/뷰어 연결 자리) ---
+# --- 2. 나노 구조 3D 모델링 ---
 st.header("2. 나노 구조 3D 모델링")
 st.write(
     f"현재 기하 설정 — 높이 H: `{H:.1f} nm`, 상단/하단 직경: `{D_top:.1f} / {D_bot:.1f} nm`, "
     f"간격 Pitch: `{Pitch:.1f} nm`, 시점(elev/azim): `{elev:.0f}° / {azim:.0f}°`"
 )
+
+fig_3d = plt.figure(figsize=(7.5, 4.8))
+ax_3d = fig_3d.add_subplot(111, projection="3d")
+
+r_top = D_top / 2.0
+r_bot = D_bot / 2.0
+theta = np.linspace(0.0, 2.0 * np.pi, 28)
+z_vals = np.linspace(0.0, H, 2)
+TH, ZZ = np.meshgrid(theta, z_vals)
+RR = r_bot + (r_top - r_bot) * (ZZ / H)
+
+offsets = [
+    (-Pitch / 2.0, -Pitch / 2.0),
+    (Pitch / 2.0, -Pitch / 2.0),
+    (-Pitch / 2.0, Pitch / 2.0),
+    (Pitch / 2.0, Pitch / 2.0),
+]
+for ox, oy in offsets:
+    XX = ox + RR * np.cos(TH)
+    YY = oy + RR * np.sin(TH)
+    ax_3d.plot_surface(XX, YY, ZZ, color="#3B82F6", alpha=0.88, edgecolor="none")
+
+half_span = max(Pitch * 1.15, (Pitch + D_bot) * 0.7)
+gx, gy = np.meshgrid([-half_span, half_span], [-half_span, half_span])
+ax_3d.plot_surface(gx, gy, np.zeros_like(gx), color="#94A3B8", alpha=0.22)
+
+ax_3d.set_xlim(-half_span, half_span)
+ax_3d.set_ylim(-half_span, half_span)
+ax_3d.set_zlim(0.0, max(H * 1.1, 60.0))
+ax_3d.set_xlabel("X (nm)")
+ax_3d.set_ylabel("Y (nm)")
+ax_3d.set_zlabel("Z (nm)")
+ax_3d.set_title(f"3D Nanocone Array (H={H:.0f} nm, Pitch={Pitch:.0f} nm)")
+ax_3d.view_init(elev=elev, azim=azim)
+st.pyplot(fig_3d)
+plt.close(fig_3d)
 
 st.divider()
 
@@ -104,3 +147,53 @@ st.write(
     f"2층: `{layer2_mat}` (`{t_layer2:.0f} nm`) / "
     f"3층: `{layer3_mat}` (`{t_layer3:.0f} nm`)"
 )
+
+material_colors = {
+    "PET": "#2563EB",
+    "PS": "#EA580C",
+    "PUA": "#0D9488",
+    "PC": "#7C3AED",
+}
+
+fig_film, ax_film = plt.subplots(figsize=(7.5, 3.0))
+layers_info = [
+    ("1층 (상단)", layer1_mat, t_layer1),
+    ("2층 (중간)", layer2_mat, t_layer2),
+    ("3층 (하단)", layer3_mat, t_layer3),
+]
+
+y_cursor = 0.0
+for idx, (label, mat, thick) in enumerate(layers_info):
+    y_bottom = y_cursor - thick
+    color = material_colors.get(mat, "#475569")
+    rect = plt.Rectangle(
+        (0.0, y_bottom),
+        100.0,
+        thick,
+        facecolor=color,
+        edgecolor="#0F172A",
+        linewidth=1.0,
+        alpha=0.85,
+    )
+    ax_film.add_patch(rect)
+    ax_film.text(
+        50.0,
+        y_bottom + thick / 2.0,
+        f"{label}: {mat} ({thick:.0f} nm)",
+        ha="center",
+        va="center",
+        color="white",
+        fontsize=9.5,
+        fontweight="bold",
+    )
+    y_cursor = y_bottom
+
+total_thick = t_layer1 + t_layer2 + t_layer3
+pad = max(total_thick * 0.06, 4.0)
+ax_film.set_xlim(0.0, 100.0)
+ax_film.set_ylim(-total_thick - pad, pad)
+ax_film.set_xticks([])
+ax_film.set_ylabel("두께 누적 (nm)")
+ax_film.set_title(f"3층 필름 적층 단면 (총 두께: {total_thick:.0f} nm)")
+st.pyplot(fig_film)
+plt.close(fig_film)
