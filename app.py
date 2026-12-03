@@ -79,7 +79,6 @@ def draw_3d_box(ax, x_range, y_range, z_range, facecolor, edgecolor="#0F172A", a
     y0, y1 = y_range
     z0, z1 = z_range
 
-    # 6개 면(bottom, top, front, back, left, right)
     faces = [
         np.array([[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0]]),
         np.array([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]]),
@@ -141,7 +140,6 @@ theta = np.linspace(0.0, 2.0 * np.pi, 36)
 z_vals = np.linspace(0.0, H, 16)
 TH, ZZ = np.meshgrid(theta, z_vals)
 RR = r_bot + (r_top - r_bot) * (ZZ / max(H, 1e-6))
-
 norm_z = ZZ / max(H, 1e-6)
 cmap = plt.cm.viridis
 
@@ -194,12 +192,12 @@ plt.close(fig_3d)
 
 st.divider()
 
-# --- 3. 3층 필름 모델 (3D 입체 적층 블록) ---
+# --- 3. 3층 필름 위 나노돌기 3D 모델 ---
 st.header("3. 3층 필름 모델")
 st.write(
     f"적층 구조 — 1층: `{layer1_mat}` (`{t_layer1:.0f} nm`) / "
     f"2층: `{layer2_mat}` (`{t_layer2:.0f} nm`) / "
-    f"3층: `{layer3_mat}` (`{t_layer3:.0f} nm`)"
+    f"3층: `{layer3_mat}` (`{t_layer3:.0f} nm`) + 상단 나노돌기 (`H={H:.0f} nm`, `Pitch={Pitch:.0f} nm`)"
 )
 
 material_colors = {
@@ -209,45 +207,76 @@ material_colors = {
     "PC": "#7C3AED",
 }
 
-fig_film_3d = plt.figure(figsize=(8.2, 5.2))
-ax_film = fig_film_3d.add_subplot(111, projection="3d")
-
 total_thick = t_layer1 + t_layer2 + t_layer3
-box_xy = max(total_thick * 0.9, 60.0)
+pillar_span = max(Pitch * 1.15, (Pitch + D_bot) * 0.72)
+box_xy = max(pillar_span * 1.65, total_thick * 0.9, 80.0)
 x_lim = (-box_xy / 2.0, box_xy / 2.0)
 y_lim = (-box_xy / 2.0, box_xy / 2.0)
 
-# 위에서부터 1층(상단), 2층(중간), 3층(하단) 순으로 3D 블록 적층
-z_top = total_thick
-layers_3d = [
-    ("L1", layer1_mat, t_layer1),
-    ("L2", layer2_mat, t_layer2),
+fig_film_3d = plt.figure(figsize=(8.4, 5.6))
+ax_film = fig_film_3d.add_subplot(111, projection="3d")
+
+# 1) 3층 필름 블록 적층 (하단 3층 -> 중간 2층 -> 상단 1층, z=0 ~ total_thick)
+z_cursor = 0.0
+layers_stack = [
     ("L3", layer3_mat, t_layer3),
+    ("L2", layer2_mat, t_layer2),
+    ("L1", layer1_mat, t_layer1),
 ]
 
-for tag, mat, thick in layers_3d:
-    z_bot = z_top - thick
+for tag, mat, thick in layers_stack:
+    z_next = z_cursor + thick
     color = material_colors.get(mat, "#475569")
-    draw_3d_box(ax_film, x_lim, y_lim, (z_bot, z_top), facecolor=color, alpha=0.86)
+    draw_3d_box(ax_film, x_lim, y_lim, (z_cursor, z_next), facecolor=color, alpha=0.84)
     ax_film.text(
-        box_xy * 0.56,
-        0.0,
-        (z_bot + z_top) / 2.0,
+        x_lim[1] + box_xy * 0.05,
+        y_lim[0],
+        (z_cursor + z_next) / 2.0,
         f"{tag}: {mat} ({thick:.0f}nm)",
         color="#0F172A",
         fontsize=8.5,
         fontweight="bold",
         va="center",
     )
-    z_top = z_bot
+    z_cursor = z_next
 
-ax_film.set_xlim(-box_xy * 0.6, box_xy * 0.95)
-ax_film.set_ylim(-box_xy * 0.6, box_xy * 0.6)
-ax_film.set_zlim(0.0, max(total_thick * 1.12, 20.0))
+# 2) 최상단 필름 표면(z = total_thick) 위에 나노돌기 배열 생성
+z_cone_local = np.linspace(0.0, H, 14)
+ZZ_cone = total_thick + z_cone_local[:, None] * np.ones((1, len(theta)))
+RR_cone = (r_bot + (r_top - r_bot) * (z_cone_local / max(H, 1e-6)))[:, None] * np.ones((1, len(theta)))
+TH_cone = np.ones((len(z_cone_local), 1)) * theta[None, :]
+norm_cone = z_cone_local[:, None] / max(H, 1e-6) * np.ones((1, len(theta)))
+
+for ox, oy in offsets:
+    XX_c = ox + RR_cone * np.cos(TH_cone)
+    YY_c = oy + RR_cone * np.sin(TH_cone)
+    ax_film.plot_surface(
+        XX_c,
+        YY_c,
+        ZZ_cone,
+        facecolors=cmap(norm_cone),
+        rstride=2,
+        cstride=3,
+        edgecolor="#1E293B",
+        linewidth=0.35,
+        alpha=0.95,
+        antialiased=True,
+    )
+    ax_film.plot(
+        ox + r_top * np.cos(theta),
+        oy + r_top * np.sin(theta),
+        np.full_like(theta, total_thick + H),
+        color="#0F172A",
+        linewidth=0.9,
+    )
+
+ax_film.set_xlim(x_lim[0], x_lim[1] + box_xy * 0.35)
+ax_film.set_ylim(y_lim[0], y_lim[1])
+ax_film.set_zlim(0.0, max((total_thick + H) * 1.12, 80.0))
 ax_film.set_xlabel("X (nm)", labelpad=8)
 ax_film.set_ylabel("Y (nm)", labelpad=8)
-ax_film.set_zlabel("Thickness Z (nm)", labelpad=8)
-ax_film.set_title(f"3D 3-Layer Film Stack (Total: {total_thick:.0f} nm)")
+ax_film.set_zlabel("Z (nm)", labelpad=8)
+ax_film.set_title(f"3D 3-Layer Film + Nanocones (Film: {total_thick:.0f} nm, H: {H:.0f} nm)")
 ax_film.view_init(elev=elev, azim=azim)
 fig_film_3d.tight_layout()
 st.pyplot(fig_film_3d)
