@@ -363,3 +363,211 @@ with tab_map:
         height=550,
     )
     st.plotly_chart(fig_map, use_container_width=True)
+def simulate_pillar_variation(
+    H_values: np.ndarray,
+    R_top: float,
+    R_bot: float,
+    pitch: float,
+    E_2d: float,
+    eps_crit: float,
+    theta_intrinsic_deg: float = 75.0,
+    n_pillar: float = 1.57,
+    n_medium: float = 1.00,
+):
+    """돌기 높이(H) 변화에 따른 살균력 지수, 접촉각, 가시광선 투과성을 계산합니다."""
+    r_cell = pitch / np.sqrt(np.pi)
+    area_cell = np.pi * (r_cell**2)
+
+    area_top = np.pi * (R_top**2)
+    area_bot = np.pi * (R_bot**2)
+    f_top = np.clip(area_top / area_cell, 0.01, 0.95)
+    f_bot = np.clip(area_bot / area_cell, 0.02, 0.95)
+
+    slant = np.sqrt(H_values**2 + np.maximum(R_bot - R_top, 0.0) ** 2)
+    lateral_area = np.pi * (R_top + R_bot) * slant
+    r_wenzel = 1.0 + lateral_area / area_cell
+
+    z_norm = np.linspace(0.0, 1.0, 200)
+    bactericidal_idx = []
+    for h_val, r_w in zip(H_values, r_wenzel):
+        z_abs = z_norm * h_val
+        r_tip_z = np.clip(R_top + (R_bot - R_top) * z_norm, 1e-6, None)
+        eff_r = np.minimum(r_cell, r_tip_z + z_abs * 0.65)
+        slant_z = np.sqrt(z_abs**2 + np.maximum(eff_r - r_tip_z, 0.0) ** 2)
+        area_curr = np.maximum(
+            area_cell
+            - np.pi * (r_tip_z**2)
+            + np.pi * np.maximum(eff_r**2 - r_tip_z**2, 0.0)
+            + 2.0 * np.pi * ((r_tip_z + eff_r) * 0.5) * slant_z * 0.35,
+            area_cell * 1e-4,
+        )
+        max_strain = float(np.max((area_curr - area_cell) / area_cell * 100.0))
+        score = 100.0 * (1.0 - np.exp(-1.35 * (max_strain / max(eps_crit, 1e-6))))
+        bactericidal_idx.append(np.clip(score, 0.0, 100.0))
+    bactericidal_idx = np.array(bactericidal_idx)
+
+    theta_0_rad = np.deg2rad(theta_intrinsic_deg)
+    cos_wenzel = np.clip(r_wenzel * np.cos(theta_0_rad), -1.0, 1.0)
+    cassie_weight = np.clip((H_values - 50.0) / 350.0, 0.0, 0.75)
+    cos_cassie = f_top * np.cos(theta_0_rad) - (1.0 - f_top)
+    cos_eff = (1.0 - cassie_weight) * cos_wenzel + cassie_weight * cos_cassie
+    contact_angle_deg = np.rad2deg(np.arccos(np.clip(cos_eff, -1.0, 1.0)))
+
+    r_fresnel = ((n_pillar - n_medium) / (n_pillar + n_medium)) ** 2
+    base_transmittance = (1.0 - r_fresnel) * 100.0
+    scatter_loss_pct = np.clip(0.032 * H_values * (0.4 + 0.6 * f_bot), 0.0, 35.0)
+    visible_transmittance_pct = np.clip(base_transmittance - scatter_loss_pct, 40.0, 100.0)
+
+    return bactericidal_idx, contact_angle_deg, visible_transmittance_pct
+
+
+def plot_pillar_trends(
+    R_top: float,
+    R_bot: float,
+    pitch: float,
+    E_2d: float,
+    eps_crit: float,
+    current_H: float,
+):
+    H_grid = np.linspace(50.0, 400.0, 80)
+    bact, ca, trans = simulate_pillar_variation(
+        H_grid,
+        R_top=R_top,
+        R_bot=R_bot,
+        pitch=pitch,
+        E_2d=E_2d,
+        eps_crit=eps_crit,
+    )
+
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4.5), dpi=130)
+
+    axes[0].plot(H_grid, bact, color="#d62728", lw=2.3)
+    axes[0].axvline(current_H, color="#444444", ls="--", lw=1.1)
+    axes[0].set_title("Bactericidal Index vs. Height")
+    axes[0].set_xlabel("Pillar Height H (nm)")
+    axes[0].set_ylabel("Bactericidal Index (0-100)")
+    axes[0].set_ylim(0, 105)
+    axes[0].grid(True, alpha=0.3)
+
+    axes[1].plot(H_grid, ca, color="#1f77b4", lw=2.3)
+    axes[1].axvline(current_H, color="#444444", ls="--", lw=1.1)
+    axes[1].set_title("Apparent Contact Angle vs. Height")
+    axes[1].set_xlabel("Pillar Height H (nm)")
+    axes[1].set_ylabel("Contact Angle (deg)")
+    axes[1].grid(True, alpha=0.3)
+
+    axes[2].plot(H_grid, trans, color="#2ca02c", lw=2.3)
+    axes[2].axvline(current_H, color="#444444", ls="--", lw=1.1)
+    axes[2].set_title("Visible Transmittance vs. Height")
+    axes[2].set_xlabel("Pillar Height H (nm)")
+    axes[2].set_ylabel("Transmittance (%)")
+    axes[2].set_ylim(50, 100)
+    axes[2].grid(True, alpha=0.3)
+
+    fig.suptitle("Effect of Nanopillar Height (H) on Bactericidal, Wetting, and Optical Properties", fontsize=12, y=1.02)
+    fig.tight_layout()
+    return fig
+    def simulate_pillar_variation(
+    H_values: np.ndarray,
+    R_top: float,
+    R_bot: float,
+    pitch: float,
+    E_2d: float,
+    eps_crit: float,
+    theta_intrinsic_deg: float = 75.0,
+    n_pillar: float = 1.57,
+    n_medium: float = 1.00,
+):
+    """돌기 높이(H) 변화에 따른 살균력 지수, 접촉각, 가시광선 투과성을 계산합니다."""
+    r_cell = pitch / np.sqrt(np.pi)
+    area_cell = np.pi * (r_cell**2)
+
+    area_top = np.pi * (R_top**2)
+    area_bot = np.pi * (R_bot**2)
+    f_top = np.clip(area_top / area_cell, 0.01, 0.95)
+    f_bot = np.clip(area_bot / area_cell, 0.02, 0.95)
+
+    slant = np.sqrt(H_values**2 + np.maximum(R_bot - R_top, 0.0) ** 2)
+    lateral_area = np.pi * (R_top + R_bot) * slant
+    r_wenzel = 1.0 + lateral_area / area_cell
+
+    z_norm = np.linspace(0.0, 1.0, 200)
+    bactericidal_idx = []
+    for h_val, r_w in zip(H_values, r_wenzel):
+        z_abs = z_norm * h_val
+        r_tip_z = np.clip(R_top + (R_bot - R_top) * z_norm, 1e-6, None)
+        eff_r = np.minimum(r_cell, r_tip_z + z_abs * 0.65)
+        slant_z = np.sqrt(z_abs**2 + np.maximum(eff_r - r_tip_z, 0.0) ** 2)
+        area_curr = np.maximum(
+            area_cell
+            - np.pi * (r_tip_z**2)
+            + np.pi * np.maximum(eff_r**2 - r_tip_z**2, 0.0)
+            + 2.0 * np.pi * ((r_tip_z + eff_r) * 0.5) * slant_z * 0.35,
+            area_cell * 1e-4,
+        )
+        max_strain = float(np.max((area_curr - area_cell) / area_cell * 100.0))
+        score = 100.0 * (1.0 - np.exp(-1.35 * (max_strain / max(eps_crit, 1e-6))))
+        bactericidal_idx.append(np.clip(score, 0.0, 100.0))
+    bactericidal_idx = np.array(bactericidal_idx)
+
+    theta_0_rad = np.deg2rad(theta_intrinsic_deg)
+    cos_wenzel = np.clip(r_wenzel * np.cos(theta_0_rad), -1.0, 1.0)
+    cassie_weight = np.clip((H_values - 50.0) / 350.0, 0.0, 0.75)
+    cos_cassie = f_top * np.cos(theta_0_rad) - (1.0 - f_top)
+    cos_eff = (1.0 - cassie_weight) * cos_wenzel + cassie_weight * cos_cassie
+    contact_angle_deg = np.rad2deg(np.arccos(np.clip(cos_eff, -1.0, 1.0)))
+
+    r_fresnel = ((n_pillar - n_medium) / (n_pillar + n_medium)) ** 2
+    base_transmittance = (1.0 - r_fresnel) * 100.0
+    scatter_loss_pct = np.clip(0.032 * H_values * (0.4 + 0.6 * f_bot), 0.0, 35.0)
+    visible_transmittance_pct = np.clip(base_transmittance - scatter_loss_pct, 40.0, 100.0)
+
+    return bactericidal_idx, contact_angle_deg, visible_transmittance_pct
+
+
+def plot_pillar_trends(
+    R_top: float,
+    R_bot: float,
+    pitch: float,
+    E_2d: float,
+    eps_crit: float,
+    current_H: float,
+):
+    H_grid = np.linspace(50.0, 400.0, 80)
+    bact, ca, trans = simulate_pillar_variation(
+        H_grid,
+        R_top=R_top,
+        R_bot=R_bot,
+        pitch=pitch,
+        E_2d=E_2d,
+        eps_crit=eps_crit,
+    )
+
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4.5), dpi=130)
+
+    axes[0].plot(H_grid, bact, color="#d62728", lw=2.3)
+    axes[0].axvline(current_H, color="#444444", ls="--", lw=1.1)
+    axes[0].set_title("Bactericidal Index vs. Height")
+    axes[0].set_xlabel("Pillar Height H (nm)")
+    axes[0].set_ylabel("Bactericidal Index (0-100)")
+    axes[0].set_ylim(0, 105)
+    axes[0].grid(True, alpha=0.3)
+
+    axes[1].plot(H_grid, ca, color="#1f77b4", lw=2.3)
+    axes[1].axvline(current_H, color="#444444", ls="--", lw=1.1)
+    axes[1].set_title("Apparent Contact Angle vs. Height")
+    axes[1].set_xlabel("Pillar Height H (nm)")
+    axes[1].set_ylabel("Contact Angle (deg)")
+    axes[1].grid(True, alpha=0.3)
+
+    axes[2].plot(H_grid, trans, color="#2ca02c", lw=2.3)
+    axes[2].axvline(current_H, color="#444444", ls="--", lw=1.1)
+    axes[2].set_title("Visible Transmittance vs. Height")
+    axes[2].set_xlabel("Pillar Height H (nm)")
+    axes[2].set_ylabel("Transmittance (%)")
+    axes[2].set_ylim(50, 100)
+    axes[2].grid(True, alpha=0.3)
+
+    fig.suptitle("Effect of Nanopillar Height (H) on Bactericidal, Wetting, and Optical Properties", fontsize=12, y=1.02)
+    fig.tight_layout()
+    return fig
