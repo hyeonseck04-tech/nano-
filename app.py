@@ -72,7 +72,7 @@ def make_graph_only(
     eps_crit: float,
     sim: dict,
 ):
-    """[1. 시뮬레이션 그래프] 막 장력 곡선 & 피치-높이 파열 상도표만 생성합니다."""
+    """[1. 시뮬레이션 그래프] 막 장력 곡선 & 피치-높이 파열 상도표"""
     tension_crit = E_2d * (eps_crit / 100.0)
     z_norm = np.linspace(0.0, 1.0, 400)
 
@@ -160,7 +160,7 @@ def make_3d_nanostructure(
     elev: float = 24.0,
     azim: float = -55.0,
 ):
-    """[2. 나노 구조 3D 모델링] 원뿔대 나노돌기 어레이와 변형 막/파열 지점을 렌더링합니다."""
+    """[2. 나노 구조 3D 모델링] 기존 원뿔대 나노돌기 어레이와 변형 막/파열 지점"""
     fig = plt.figure(figsize=(10.5, 6.4), dpi=130)
     ax_3d = fig.add_subplot(111, projection="3d")
 
@@ -222,32 +222,298 @@ def make_3d_nanostructure(
     return fig
 
 
-def _draw_film_layer(ax, x_min, x_max, y_min, y_max, z_bot, z_top, color, edge_color="#2b2d42", alpha=0.3):
-    """필름 한 개 층의 상·하·측면과 경계선을 반투명 3D 블록으로 그립니다."""
+def _draw_film_layer(ax, x_min, x_max, y_min, y_max, z_bot, z_top, color, edge_color="#2b2d42", alpha=0.25):
+    """필름 한 개 층을 반투명 3D 블록으로 그립니다."""
     xs = np.linspace(x_min, x_max, 2)
     ys = np.linspace(y_min, y_max, 2)
     zs = np.linspace(z_bot, z_top, 2)
 
     XX, YY = np.meshgrid(xs, ys)
+    ax.plot_surface(XX, YY, np.full_like(XX, z_top), color=color, alpha=alpha, edgecolor=edge_color, linewidth=0.5)
     ax.plot_surface(
-        XX,
-        YY,
-        np.full_like(XX, z_top),
-        color=color,
-        alpha=alpha,
-        edgecolor=edge_color,
-        linewidth=0.5,
-    )
-    ax.plot_surface(
-        XX,
-        YY,
-        np.full_like(XX, z_bot),
-        color=color,
-        alpha=min(alpha + 0.05, 0.65),
-        edgecolor=edge_color,
-        linewidth=0.5,
+        XX, YY, np.full_like(XX, z_bot), color=color, alpha=min(alpha + 0.05, 0.55), edgecolor=edge_color, linewidth=0.5
     )
 
     SX, SZ = np.meshgrid(xs, zs)
     ax.plot_surface(SX, np.full_like(SX, y_min), SZ, color=color, alpha=alpha, edgecolor=edge_color, linewidth=0.35)
-    ax.plot_surface(
+    ax.plot_surface(SX, np.full_like(SX, y_max), SZ, color=color, alpha=alpha, edgecolor=edge_color, linewidth=0.35)
+
+    SY, SZ2 = np.meshgrid(ys, zs)
+    ax.plot_surface(np.full_like(SY, x_min), SY, SZ2, color=color, alpha=alpha, edgecolor=edge_color, linewidth=0.35)
+    ax.plot_surface(np.full_like(SY, x_max), SY, SZ2, color=color, alpha=alpha, edgecolor=edge_color, linewidth=0.35)
+
+
+def make_film_model(
+    H: float,
+    R_top: float,
+    R_bot: float,
+    pitch: float,
+    t_layer1: float,
+    t_layer2: float,
+    t_layer3: float,
+    elev: float = 24.0,
+    azim: float = -55.0,
+):
+    """
+    [3. 3층 필름 모델]
+    - 돌기(z = 0.0 ~ H) 위치는 그대로 유지
+    - 3층 필름을 아래로 내려 돌기 아랫부분(z = 0.0)이 필름 윗면 위에서 시작하도록 배치
+    - 돌기와 첫 번째 필름 층을 동일 색상(#72efdd)의 반투명 톤으로 통일
+    """
+    fig = plt.figure(figsize=(10.5, 6.4), dpi=130)
+    ax_3d = fig.add_subplot(111, projection="3d")
+
+    span = pitch * 1.85
+    pillar_and_l1_color = "#72efdd"
+    film_top_z = -15.0
+
+    z_l1_top = film_top_z
+    z_l1_bot = z_l1_top - t_layer1
+    z_l2_top = z_l1_bot
+    z_l2_bot = z_l2_top - t_layer2
+    z_l3_top = z_l2_bot
+    z_l3_bot = z_l3_top - t_layer3
+
+    _draw_film_layer(
+        ax_3d, -span, span, -span, span, z_l1_bot, z_l1_top, color=pillar_and_l1_color, edge_color="#0f766e", alpha=0.22
+    )
+    _draw_film_layer(
+        ax_3d, -span, span, -span, span, z_l2_bot, z_l2_top, color="#90e0ef", edge_color="#1d3557", alpha=0.24
+    )
+    _draw_film_layer(
+        ax_3d, -span, span, -span, span, z_l3_bot, z_l3_top, color="#adb5bd", edge_color="#343a40", alpha=0.28
+    )
+
+    z_vals = np.linspace(0.0, H, 24)
+    R_p = R_bot + (R_top - R_bot) * (z_vals / H)
+
+    offsets = [-pitch, 0.0, pitch]
+    theta = np.linspace(0.0, 2.0 * np.pi, 36)
+    Theta_p, Z_p = np.meshgrid(theta, z_vals)
+    _, R_mesh = np.meshgrid(theta, R_p)
+
+    for ox in offsets:
+        for oy in offsets:
+            Xp = ox + R_mesh * np.cos(Theta_p)
+            Yp = oy + R_mesh * np.sin(Theta_p)
+            ax_3d.plot_surface(
+                Xp, Yp, Z_p, color=pillar_and_l1_color, alpha=0.35, edgecolor="#0f766e", linewidth=0.35
+            )
+            ax_3d.plot(
+                ox + R_bot * np.cos(theta),
+                oy + R_bot * np.sin(theta),
+                np.zeros_like(theta),
+                color="#0f766e",
+                linewidth=1.1,
+                alpha=0.75,
+            )
+
+    legend_items = [
+        Line2D(
+            [0],
+            [0],
+            marker="s",
+            color="w",
+            label="Layer 1 & Pillars (Semi-transparent)",
+            markerfacecolor=pillar_and_l1_color,
+            markersize=8,
+        ),
+        Line2D([0], [0], marker="s", color="w", label="Layer 2 (Middle Film)", markerfacecolor="#90e0ef", markersize=8),
+        Line2D([0], [0], marker="s", color="w", label="Layer 3 (Bottom Film)", markerfacecolor="#adb5bd", markersize=8),
+    ]
+    ax_3d.legend(handles=legend_items, loc="upper left", fontsize=8.0)
+    ax_3d.set_title("Lowered 3-Layer Film with Pillars Starting Above Top Film")
+    ax_3d.set_xlabel("X (nm)")
+    ax_3d.set_ylabel("Y (nm)")
+    ax_3d.set_zlabel("Z (nm)")
+    ax_3d.set_xlim(-span, span)
+    ax_3d.set_ylim(-span, span)
+    ax_3d.set_zlim(min(z_l3_bot - 15.0, -135.0), H + 30.0)
+    ax_3d.view_init(elev=elev, azim=azim)
+    fig.tight_layout()
+    return fig
+
+
+def simulate_pillar_variation(
+    H_values: np.ndarray,
+    R_top: float,
+    R_bot: float,
+    pitch: float,
+    E_2d: float,
+    eps_crit: float,
+    theta_intrinsic_deg: float = 75.0,
+    n_pillar: float = 1.57,
+    n_medium: float = 1.00,
+):
+    """돌기 높이(H) 변화에 따른 살균력 지수, 접촉각, 가시광선 투과성을 계산합니다."""
+    r_cell = pitch / np.sqrt(np.pi)
+    area_cell = np.pi * (r_cell**2)
+
+    area_top = np.pi * (R_top**2)
+    area_bot = np.pi * (R_bot**2)
+    f_top = np.clip(area_top / area_cell, 0.01, 0.95)
+    f_bot = np.clip(area_bot / area_cell, 0.02, 0.95)
+
+    slant = np.sqrt(H_values**2 + np.maximum(R_bot - R_top, 0.0) ** 2)
+    lateral_area = np.pi * (R_top + R_bot) * slant
+    r_wenzel = 1.0 + lateral_area / area_cell
+
+    z_norm = np.linspace(0.0, 1.0, 200)
+    bactericidal_idx = []
+    for h_val, r_w in zip(H_values, r_wenzel):
+        z_abs = z_norm * h_val
+        r_tip_z = np.clip(R_top + (R_bot - R_top) * z_norm, 1e-6, None)
+        eff_r = np.minimum(r_cell, r_tip_z + z_abs * 0.65)
+        slant_z = np.sqrt(z_abs**2 + np.maximum(eff_r - r_tip_z, 0.0) ** 2)
+        area_curr = np.maximum(
+            area_cell
+            - np.pi * (r_tip_z**2)
+            + np.pi * np.maximum(eff_r**2 - r_tip_z**2, 0.0)
+            + 2.0 * np.pi * ((r_tip_z + eff_r) * 0.5) * slant_z * 0.35,
+            area_cell * 1e-4,
+        )
+        max_strain = float(np.max((area_curr - area_cell) / area_cell * 100.0))
+        score = 100.0 * (1.0 - np.exp(-1.35 * (max_strain / max(eps_crit, 1e-6))))
+        bactericidal_idx.append(np.clip(score, 0.0, 100.0))
+    bactericidal_idx = np.array(bactericidal_idx)
+
+    theta_0_rad = np.deg2rad(theta_intrinsic_deg)
+    cos_wenzel = np.clip(r_wenzel * np.cos(theta_0_rad), -1.0, 1.0)
+    cassie_weight = np.clip((H_values - 50.0) / 350.0, 0.0, 0.75)
+    cos_cassie = f_top * np.cos(theta_0_rad) - (1.0 - f_top)
+    cos_eff = (1.0 - cassie_weight) * cos_wenzel + cassie_weight * cos_cassie
+    contact_angle_deg = np.rad2deg(np.arccos(np.clip(cos_eff, -1.0, 1.0)))
+
+    r_fresnel = ((n_pillar - n_medium) / (n_pillar + n_medium)) ** 2
+    base_transmittance = (1.0 - r_fresnel) * 100.0
+    scatter_loss_pct = np.clip(0.032 * H_values * (0.4 + 0.6 * f_bot), 0.0, 35.0)
+    visible_transmittance_pct = np.clip(base_transmittance - scatter_loss_pct, 40.0, 100.0)
+
+    return bactericidal_idx, contact_angle_deg, visible_transmittance_pct
+
+
+def plot_pillar_trends(
+    R_top: float,
+    R_bot: float,
+    pitch: float,
+    E_2d: float,
+    eps_crit: float,
+    current_H: float,
+):
+    """돌기 높이 변화에 따른 살균력 지수, 접촉각, 가시광선 투과성 추이 그래프"""
+    H_grid = np.linspace(50.0, 400.0, 80)
+    bact, ca, trans = simulate_pillar_variation(
+        H_grid,
+        R_top=R_top,
+        R_bot=R_bot,
+        pitch=pitch,
+        E_2d=E_2d,
+        eps_crit=eps_crit,
+    )
+
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4.5), dpi=130)
+
+    axes[0].plot(H_grid, bact, color="#d62728", lw=2.3)
+    axes[0].axvline(current_H, color="#444444", ls="--", lw=1.1)
+    axes[0].set_title("Bactericidal Index vs. Height")
+    axes[0].set_xlabel("Pillar Height H (nm)")
+    axes[0].set_ylabel("Bactericidal Index (0-100)")
+    axes[0].set_ylim(0, 105)
+    axes[0].grid(True, alpha=0.3)
+
+    axes[1].plot(H_grid, ca, color="#1f77b4", lw=2.3)
+    axes[1].axvline(current_H, color="#444444", ls="--", lw=1.1)
+    axes[1].set_title("Apparent Contact Angle vs. Height")
+    axes[1].set_xlabel("Pillar Height H (nm)")
+    axes[1].set_ylabel("Contact Angle (deg)")
+    axes[1].grid(True, alpha=0.3)
+
+    axes[2].plot(H_grid, trans, color="#2ca02c", lw=2.3)
+    axes[2].axvline(current_H, color="#444444", ls="--", lw=1.1)
+    axes[2].set_title("Visible Transmittance vs. Height")
+    axes[2].set_xlabel("Pillar Height H (nm)")
+    axes[2].set_ylabel("Transmittance (%)")
+    axes[2].set_ylim(50, 100)
+    axes[2].grid(True, alpha=0.3)
+
+    fig.suptitle(
+        "Effect of Nanopillar Height (H) on Bactericidal, Wetting, and Optical Properties",
+        fontsize=12,
+        y=1.02,
+    )
+    fig.tight_layout()
+    return fig
+
+
+st.title("나노돌기 막 변형·파열 시뮬레이터 & 3D 모델링")
+st.caption("1. 시뮬레이션 그래프, 2. 기존 나노 구조 3D 모델링, 3. 3층 필름 모델, 4. 돌기 변화 특성 추이를 표시합니다.")
+
+with st.sidebar:
+    st.header("1. 나노돌기 기하 치수")
+    H = st.slider("돌기 높이 H (nm)", min_value=50.0, max_value=450.0, value=200.0, step=5.0)
+    d_top = st.slider("상단 직경 D_top (nm)", min_value=10.0, max_value=160.0, value=60.0, step=2.0)
+    d_bot = st.slider("하단 직경 D_bot (nm)", min_value=20.0, max_value=220.0, value=100.0, step=2.0)
+    pitch = st.slider("돌기 간격 Pitch (nm)", min_value=80.0, max_value=350.0, value=170.0, step=5.0)
+
+    st.header("2. 막 물성 및 파열 기준")
+    E_2d = st.slider("2D 탄성 계수 E_2D (mN/m)", min_value=50.0, max_value=500.0, value=200.0, step=10.0)
+    eps_crit = st.slider("임계 면적 변형률 ε_crit (%)", min_value=0.5, max_value=20.0, value=4.0, step=0.5)
+
+    st.header("3. 3층 필름 두께 및 3D 시점")
+    t_layer1 = st.slider("1층(상단) 두께 t_layer1 (nm)", min_value=5.0, max_value=120.0, value=30.0, step=5.0)
+    t_layer2 = st.slider("2층(중간) 두께 t_layer2 (nm)", min_value=5.0, max_value=120.0, value=30.0, step=5.0)
+    t_layer3 = st.slider("3층(하단) 두께 t_layer3 (nm)", min_value=5.0, max_value=120.0, value=30.0, step=5.0)
+    elev = st.slider("앙각 elev (deg)", min_value=5.0, max_value=75.0, value=24.0, step=1.0)
+    azim = st.slider("방위각 azim (deg)", min_value=-180.0, max_value=180.0, value=-55.0, step=5.0)
+
+R_top = d_top / 2.0
+R_bot = d_bot / 2.0
+z_norm = np.linspace(0.0, 1.0, 400)
+sim = calc_membrane_state(z_norm, H, R_top, R_bot, pitch, E_2d, eps_crit)
+tension_crit = E_2d * (eps_crit / 100.0)
+
+col1, col2, col3, col4 = st.columns(4)
+col1.metric("단위 셀 등가 반경", f"{sim['r_cell']:.2f} nm")
+col2.metric("최대 면적 변형률", f"{sim['max_strain_pct']:.2f} %", delta=f"임계 {eps_crit:.1f}%")
+col3.metric(
+    "최대 막 장력",
+    f"{sim['max_tension_mNm']:.2f} mN/m",
+    delta=f"임계 {tension_crit:.1f} mN/m",
+)
+if sim["ruptured"]:
+    pct_of_h = (sim["rupture_z_nm"] / H) * 100.0
+    col4.metric(
+        "파열 판정",
+        "RUPTURE (파열)",
+        delta=f"{sim['rupture_z_nm']:.1f} nm ({pct_of_h:.1f}%)",
+        delta_color="inverse",
+    )
+else:
+    col4.metric("파열 판정", "INTACT (미파열)", delta="임계 미도달", delta_color="normal")
+
+st.divider()
+st.subheader("1. 시뮬레이션 그래프")
+fig_graph = make_graph_only(H, R_top, R_bot, pitch, E_2d, eps_crit, sim)
+st.pyplot(fig_graph, use_container_width=True)
+
+st.divider()
+st.subheader("2. 나노 구조 3D 모델링")
+fig_3d = make_3d_nanostructure(H, R_top, R_bot, pitch, sim, elev=elev, azim=azim)
+st.pyplot(fig_3d, use_container_width=True)
+
+st.divider()
+st.subheader("3. 3층 필름 모델 (최상단 돌기 적용)")
+fig_film = make_film_model(H, R_top, R_bot, pitch, t_layer1, t_layer2, t_layer3, elev=elev, azim=azim)
+st.pyplot(fig_film, use_container_width=True)
+
+st.divider()
+st.subheader("4. 돌기 변화에 따른 살균력·접촉각·가시광선 투과성 추이")
+fig_trends = plot_pillar_trends(
+    R_top=R_top,
+    R_bot=R_bot,
+    pitch=pitch,
+    E_2d=E_2d,
+    eps_crit=eps_crit,
+    current_H=H,
+)
+st.pyplot(fig_trends, use_container_width=True)
