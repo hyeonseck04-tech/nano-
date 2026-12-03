@@ -56,8 +56,8 @@ with st.sidebar:
     st.header("1. 나노 돌기 기하 구조 (설계 변수)")
     pillar_h = st.slider("돌기 높이 H (nm)", min_value=50, max_value=600, value=300, step=10)
     pillar_p = st.slider("돌기 중심 간격 Pitch (nm)", min_value=80, max_value=600, value=220, step=10)
-    pillar_r_tip = st.slider("돌기 상단 반경 R_tip (nm)", min_value=10, max_value=100, value=25, step=5)
-    pillar_r_base = st.slider("돌기 하단 반경 R_base (nm)", min_value=20, max_value=150, value=55, step=5)
+    pillar_r_tip = st.slider("돌기 상단 반경 R_tip (nm)", min_value=10, max_value=150, value=25, step=5)
+    pillar_r_base = st.slider("돌기 하단 반경 R_base (nm)", min_value=20, max_value=250, value=55, step=5)
 
     st.divider()
     st.header("2. 대상 세균 선택")
