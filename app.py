@@ -299,7 +299,7 @@ def make_interactive_film_model(
     """
     span = pitch * 1.85
     pillar_and_l1_color = "#72efdd"
-    film_top_z = -15.0
+    film_top_z = -0.0
 
     z_l1_top = film_top_z
     z_l1_bot = z_l1_top - t_layer1
