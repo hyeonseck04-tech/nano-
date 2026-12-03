@@ -2,6 +2,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d import Axes3D  # noqa: F401
 from matplotlib.lines import Line2D
+import plotly.graph_objects as go
 import streamlit as st
 
 st.set_page_config(
@@ -222,28 +223,66 @@ def make_3d_nanostructure(
     return fig
 
 
-def _draw_film_layer(ax, x_min, x_max, y_min, y_max, z_bot, z_top, color, edge_color="#2b2d42", alpha=0.25):
-    """필름 한 개 층을 반투명 3D 블록으로 그립니다."""
-    xs = np.linspace(x_min, x_max, 2)
-    ys = np.linspace(y_min, y_max, 2)
-    zs = np.linspace(z_bot, z_top, 2)
+def _add_plotly_box(fig: go.Figure, x_min, x_max, y_min, y_max, z_bot, z_top, color, opacity, name, showlegend=False):
+    """3D 직육면체 필름 층을 Plotly Surface로 추가합니다."""
+    xs = np.array([x_min, x_max])
+    ys = np.array([y_min, y_max])
+    zs = np.array([z_bot, z_top])
 
-    XX, YY = np.meshgrid(xs, ys)
-    ax.plot_surface(XX, YY, np.full_like(XX, z_top), color=color, alpha=alpha, edgecolor=edge_color, linewidth=0.5)
-    ax.plot_surface(
-        XX, YY, np.full_like(XX, z_bot), color=color, alpha=min(alpha + 0.05, 0.55), edgecolor=edge_color, linewidth=0.5
-    )
+    # 상단면 / 하단면
+    for z_val in zs:
+        XX, YY = np.meshgrid(xs, ys)
+        fig.add_trace(
+            go.Surface(
+                x=XX,
+                y=YY,
+                z=np.full_like(XX, z_val),
+                colorscale=[[0, color], [1, color]],
+                showscale=False,
+                opacity=opacity,
+                name=name,
+                showlegend=showlegend,
+                hoverinfo="skip",
+            )
+        )
+        showlegend = False
 
-    SX, SZ = np.meshgrid(xs, zs)
-    ax.plot_surface(SX, np.full_like(SX, y_min), SZ, color=color, alpha=alpha, edgecolor=edge_color, linewidth=0.35)
-    ax.plot_surface(SX, np.full_like(SX, y_max), SZ, color=color, alpha=alpha, edgecolor=edge_color, linewidth=0.35)
+    # 앞/뒤 측면 (y 고정)
+    for y_val in ys:
+        SX, SZ = np.meshgrid(xs, zs)
+        fig.add_trace(
+            go.Surface(
+                x=SX,
+                y=np.full_like(SX, y_val),
+                z=SZ,
+                colorscale=[[0, color], [1, color]],
+                showscale=False,
+                opacity=opacity,
+                name=name,
+                showlegend=False,
+                hoverinfo="skip",
+            )
+        )
 
-    SY, SZ2 = np.meshgrid(ys, zs)
-    ax.plot_surface(np.full_like(SY, x_min), SY, SZ2, color=color, alpha=alpha, edgecolor=edge_color, linewidth=0.35)
-    ax.plot_surface(np.full_like(SY, x_max), SY, SZ2, color=color, alpha=alpha, edgecolor=edge_color, linewidth=0.35)
+    # 좌/우 측면 (x 고정)
+    for x_val in xs:
+        SY, SZ2 = np.meshgrid(ys, zs)
+        fig.add_trace(
+            go.Surface(
+                x=np.full_like(SY, x_val),
+                y=SY,
+                z=SZ2,
+                colorscale=[[0, color], [1, color]],
+                showscale=False,
+                opacity=opacity,
+                name=name,
+                showlegend=False,
+                hoverinfo="skip",
+            )
+        )
 
 
-def make_film_model(
+def make_interactive_film_model(
     H: float,
     R_top: float,
     R_bot: float,
@@ -251,18 +290,13 @@ def make_film_model(
     t_layer1: float,
     t_layer2: float,
     t_layer3: float,
-    elev: float = 24.0,
-    azim: float = -55.0,
 ):
     """
-    [3. 3층 필름 모델]
+    [3. 3층 필름 모델 - 마우스 3D 회전 가능]
     - 돌기(z = 0.0 ~ H) 위치는 그대로 유지
     - 3층 필름을 아래로 내려 돌기 아랫부분(z = 0.0)이 필름 윗면 위에서 시작하도록 배치
     - 돌기와 첫 번째 필름 층을 동일 색상(#72efdd)의 반투명 톤으로 통일
     """
-    fig = plt.figure(figsize=(10.5, 6.4), dpi=130)
-    ax_3d = fig.add_subplot(111, projection="3d")
-
     span = pitch * 1.85
     pillar_and_l1_color = "#72efdd"
     film_top_z = -15.0
@@ -274,63 +308,99 @@ def make_film_model(
     z_l3_top = z_l2_bot
     z_l3_bot = z_l3_top - t_layer3
 
-    _draw_film_layer(
-        ax_3d, -span, span, -span, span, z_l1_bot, z_l1_top, color=pillar_and_l1_color, edge_color="#0f766e", alpha=0.22
+    fig = go.Figure()
+
+    _add_plotly_box(
+        fig,
+        -span,
+        span,
+        -span,
+        span,
+        z_l1_bot,
+        z_l1_top,
+        color=pillar_and_l1_color,
+        opacity=0.22,
+        name="Layer 1 (Top Film)",
+        showlegend=True,
     )
-    _draw_film_layer(
-        ax_3d, -span, span, -span, span, z_l2_bot, z_l2_top, color="#90e0ef", edge_color="#1d3557", alpha=0.24
+    _add_plotly_box(
+        fig,
+        -span,
+        span,
+        -span,
+        span,
+        z_l2_bot,
+        z_l2_top,
+        color="#90e0ef",
+        opacity=0.24,
+        name="Layer 2 (Middle Film)",
+        showlegend=True,
     )
-    _draw_film_layer(
-        ax_3d, -span, span, -span, span, z_l3_bot, z_l3_top, color="#adb5bd", edge_color="#343a40", alpha=0.28
+    _add_plotly_box(
+        fig,
+        -span,
+        span,
+        -span,
+        span,
+        z_l3_bot,
+        z_l3_top,
+        color="#adb5bd",
+        opacity=0.28,
+        name="Layer 3 (Bottom Film)",
+        showlegend=True,
     )
 
-    z_vals = np.linspace(0.0, H, 24)
+    z_vals = np.linspace(0.0, H, 20)
     R_p = R_bot + (R_top - R_bot) * (z_vals / H)
-
     offsets = [-pitch, 0.0, pitch]
-    theta = np.linspace(0.0, 2.0 * np.pi, 36)
+    theta = np.linspace(0.0, 2.0 * np.pi, 28)
     Theta_p, Z_p = np.meshgrid(theta, z_vals)
     _, R_mesh = np.meshgrid(theta, R_p)
 
+    first_pillar = True
     for ox in offsets:
         for oy in offsets:
             Xp = ox + R_mesh * np.cos(Theta_p)
             Yp = oy + R_mesh * np.sin(Theta_p)
-            ax_3d.plot_surface(
-                Xp, Yp, Z_p, color=pillar_and_l1_color, alpha=0.35, edgecolor="#0f766e", linewidth=0.35
+            fig.add_trace(
+                go.Surface(
+                    x=Xp,
+                    y=Yp,
+                    z=Z_p,
+                    colorscale=[[0, pillar_and_l1_color], [1, pillar_and_l1_color]],
+                    showscale=False,
+                    opacity=0.38,
+                    name="Nanopillars (Same color as Layer 1)",
+                    showlegend=first_pillar,
+                    hoverinfo="skip",
+                )
             )
-            ax_3d.plot(
-                ox + R_bot * np.cos(theta),
-                oy + R_bot * np.sin(theta),
-                np.zeros_like(theta),
-                color="#0f766e",
-                linewidth=1.1,
-                alpha=0.75,
+            first_pillar = False
+
+            fig.add_trace(
+                go.Scatter3d(
+                    x=ox + R_bot * np.cos(theta),
+                    y=oy + R_bot * np.sin(theta),
+                    z=np.zeros_like(theta),
+                    mode="lines",
+                    line=dict(color="#0f766e", width=2),
+                    showlegend=False,
+                    hoverinfo="skip",
+                )
             )
 
-    legend_items = [
-        Line2D(
-            [0],
-            [0],
-            marker="s",
-            color="w",
-            label="Layer 1 & Pillars (Semi-transparent)",
-            markerfacecolor=pillar_and_l1_color,
-            markersize=8,
+    fig.update_layout(
+        title="Interactive 3D View: Lowered 3-Layer Film & Nanopillars (Drag to Rotate)",
+        height=620,
+        margin=dict(l=0, r=0, t=45, b=0),
+        scene=dict(
+            xaxis=dict(title="X (nm)", range=[-span, span]),
+            yaxis=dict(title="Y (nm)", range=[-span, span]),
+            zaxis=dict(title="Z (nm)", range=[min(z_l3_bot - 15.0, -135.0), H + 30.0]),
+            aspectmode="data",
         ),
-        Line2D([0], [0], marker="s", color="w", label="Layer 2 (Middle Film)", markerfacecolor="#90e0ef", markersize=8),
-        Line2D([0], [0], marker="s", color="w", label="Layer 3 (Bottom Film)", markerfacecolor="#adb5bd", markersize=8),
-    ]
-    ax_3d.legend(handles=legend_items, loc="upper left", fontsize=8.0)
-    ax_3d.set_title("Lowered 3-Layer Film with Pillars Starting Above Top Film")
-    ax_3d.set_xlabel("X (nm)")
-    ax_3d.set_ylabel("Y (nm)")
-    ax_3d.set_zlabel("Z (nm)")
-    ax_3d.set_xlim(-span, span)
-    ax_3d.set_ylim(-span, span)
-    ax_3d.set_zlim(min(z_l3_bot - 15.0, -135.0), H + 30.0)
-    ax_3d.view_init(elev=elev, azim=azim)
-    fig.tight_layout()
+        legend=dict(x=0.01, y=0.98),
+    )
     return fig
 
 
@@ -446,7 +516,7 @@ def plot_pillar_trends(
 
 
 st.title("나노돌기 막 변형·파열 시뮬레이터 & 3D 모델링")
-st.caption("1. 시뮬레이션 그래프, 2. 기존 나노 구조 3D 모델링, 3. 3층 필름 모델, 4. 돌기 변화 특성 추이를 표시합니다.")
+st.caption("1. 시뮬레이션 그래프, 2. 기존 나노 구조 3D 모델링, 3. 마우스 회전 3층 필름 모델, 4. 돌기 변화 특성 추이를 표시합니다.")
 
 with st.sidebar:
     st.header("1. 나노돌기 기하 치수")
@@ -459,12 +529,12 @@ with st.sidebar:
     E_2d = st.slider("2D 탄성 계수 E_2D (mN/m)", min_value=50.0, max_value=500.0, value=200.0, step=10.0)
     eps_crit = st.slider("임계 면적 변형률 ε_crit (%)", min_value=0.5, max_value=20.0, value=4.0, step=0.5)
 
-    st.header("3. 3층 필름 두께 및 3D 시점")
+    st.header("3. 3층 필름 두께 및 2번 3D 시점")
     t_layer1 = st.slider("1층(상단) 두께 t_layer1 (nm)", min_value=5.0, max_value=120.0, value=30.0, step=5.0)
     t_layer2 = st.slider("2층(중간) 두께 t_layer2 (nm)", min_value=5.0, max_value=120.0, value=30.0, step=5.0)
     t_layer3 = st.slider("3층(하단) 두께 t_layer3 (nm)", min_value=5.0, max_value=120.0, value=30.0, step=5.0)
-    elev = st.slider("앙각 elev (deg)", min_value=5.0, max_value=75.0, value=24.0, step=1.0)
-    azim = st.slider("방위각 azim (deg)", min_value=-180.0, max_value=180.0, value=-55.0, step=5.0)
+    elev = st.slider("2번 모델 앙각 elev (deg)", min_value=5.0, max_value=75.0, value=24.0, step=1.0)
+    azim = st.slider("2번 모델 방위각 azim (deg)", min_value=-180.0, max_value=180.0, value=-55.0, step=5.0)
 
 R_top = d_top / 2.0
 R_bot = d_bot / 2.0
@@ -502,9 +572,9 @@ fig_3d = make_3d_nanostructure(H, R_top, R_bot, pitch, sim, elev=elev, azim=azim
 st.pyplot(fig_3d, use_container_width=True)
 
 st.divider()
-st.subheader("3. 3층 필름 모델 (최상단 돌기 적용)")
-fig_film = make_film_model(H, R_top, R_bot, pitch, t_layer1, t_layer2, t_layer3, elev=elev, azim=azim)
-st.pyplot(fig_film, use_container_width=True)
+st.subheader("3. 3층 필름 모델 (마우스 드래그로 3D 회전)")
+fig_film = make_interactive_film_model(H, R_top, R_bot, pitch, t_layer1, t_layer2, t_layer3)
+st.plotly_chart(fig_film, use_container_width=True)
 
 st.divider()
 st.subheader("4. 돌기 변화에 따른 살균력·접촉각·가시광선 투과성 추이")
