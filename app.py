@@ -82,9 +82,9 @@ with st.sidebar:
     n_mid = MATERIAL_RI_DB[mat_mid]
     n_bot = MATERIAL_RI_DB[mat_bot]
 
-    t_top = st.slider("상단층 두께 (nm)", 100, 1000, 300, 50)
-    t_mid = st.slider("중간층 두께 (nm)", 100, 1000, 250, 50)
-    t_bot = st.slider("하단층 두께 (nm)", 100, 1000, 350, 50)
+    t_top = st.slider("상단층 두께 (nm)", 100, 2000, 1000, 500)
+    t_mid = st.slider("중간층 두께 (nm)", 100, 50000, 30000, 500)
+    t_bot = st.slider("하단층 두께 (nm)", 100, 70000, 60000, 500)
     max_haze_limit = st.slider("허용 최대 광학 헤이즈 상한 (%)", 0.5, 5.0, 2.0, 0.1)
 
     st.divider()
